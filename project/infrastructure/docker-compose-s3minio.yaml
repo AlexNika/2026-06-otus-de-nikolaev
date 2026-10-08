@@ -1,0 +1,34 @@
+name: instacart-s3minio
+services:
+  s3minio:
+    image: pgsty/minio:latest
+    container_name: s3minio
+    restart: unless-stopped
+    hostname: s3minio
+    environment:
+      MINIO_ROOT_USER: ${S3_ROOT_USER:-admin}
+      MINIO_ROOT_PASSWORD: ${S3_ROOT_PASSWORD:-password123}
+      MINIO_REGION: ${S3_REGION:-ru-moscow-1}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    command: server /data --console-address ":9001"
+    volumes:
+      - s3minio_data:/data
+      - s3minio-config:/root/.minio
+    networks:
+      - instacart-dwh-network
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:9000/minio/health/live" ]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+volumes:
+  s3minio_data:
+  s3minio-config:
+
+networks:
+  instacart-dwh-network:
+    name: instacart-dwh-network
+    driver: bridge

@@ -1,0 +1,58 @@
+# DWH Postgres — целевая БД проекта (dbt / DataLens / в будущем java semantic-layer).
+# Все ${VAR} интерполируются из project/.env: файл подключается через include.env_file
+# в infrastructure/docker-compose.yaml. Отдельный .env в infrastructure/ не нужен и запрещён.
+name: instacart-dwh-postgres
+services:
+  dwh-postgres:
+    image: postgres:16.11
+    container_name: dwh-postgres
+    restart: always
+    environment:
+      POSTGRES_DB: ${INSTACART_DATASOURCE_DBNAME:-instacart}
+      POSTGRES_USER: ${INSTACART_DATASOURCE_USERNAME:-instacart}
+      POSTGRES_PASSWORD: ${INSTACART_DATASOURCE_PASSWORD:-instacart_secret}
+    ports:
+      - "5433:5432"
+    volumes:
+      - instacart_postgres_data:/var/lib/postgresql/data
+      - ../scripts/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - instacart-dwh-network   # Airflow/dbt/MinIO/java
+      - default                 # сеть DataLens (instacart-dwh_default): из control-api/data-api хост виден как dwh-postgres:5432
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${INSTACART_DATASOURCE_USERNAME:-instacart}"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+
+#  for future development. Do not delete or uncomment
+#  semantic-layer:
+#    build:
+#      context: ../java
+#      dockerfile: Dockerfile
+#    container_name: semantic-layer
+#    restart: unless-stopped
+#    ports:
+#      - "${JAVA_APP_PORT:-8181}:8181"
+#    environment:
+#      # Важно: здесь мы подключаемся к dwh-postgres, а не к Postgres!
+#      SPRING_DATASOURCE_URL: jdbc:postgresql://dwh-postgres:5432/${INSTACART_DATASOURCE_DBNAME:-instacart}
+#      SPRING_DATASOURCE_USERNAME: ${INSTACART_DATASOURCE_USERNAME:-instacart}
+#      SPRING_DATASOURCE_PASSWORD: ${INSTACART_DATASOURCE_PASSWORD:-instacart_secret}
+#      # Подключение к MinIO (сервис s3minio подтянулся через include)
+#      S3_ENDPOINT: http://s3minio:9000
+#      S3_ACCESS_KEY: ${S3_ROOT_USER:-minioadmin}
+#      S3_SECRET_KEY: ${S3_ROOT_PASSWORD:-minioadmin123}
+#    depends_on:
+#      dwh-postgres:
+#        condition: service_healthy
+#      s3minio:
+#        condition: service_healthy
+
+volumes:
+  instacart_postgres_data:
+
+networks:
+  instacart-dwh-network:
+    name: instacart-dwh-network
+    driver: bridge
