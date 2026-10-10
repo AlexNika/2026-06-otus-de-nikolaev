@@ -288,3 +288,4 @@ cython_debug/
 /airflow/.env.airflow
 /dbt/logs/
 /dbt/.user.yml
+/data/batches/
