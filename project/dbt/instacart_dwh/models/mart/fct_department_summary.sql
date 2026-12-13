@@ -2,6 +2,7 @@
 {{ config(
     materialized='materialized_view',
     on_configuration_change='apply',
+    tags=['mart', 'mv_heavy'],
     indexes=[{'columns': ['department_id'], 'unique': True}]
 ) }}
 

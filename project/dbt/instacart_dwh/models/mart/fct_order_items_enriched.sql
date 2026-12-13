@@ -6,7 +6,9 @@
     on_schema_change='sync_all_columns',
     post_hook=[
         "{{ ensure_index('idx_fct_order_items_enriched_order_id', this, 'order_id') }}",
-        "{{ ensure_index('idx_fct_order_items_enriched_product_id', this, 'product_id') }}"
+        "{{ ensure_index('idx_fct_order_items_enriched_product_id', this, 'product_id') }}",
+        "{{ ensure_index('idx_fct_order_items_enriched_batch_num', this, 'src_batch_num') }}",
+        "ANALYZE {{ this }}"
     ]
 ) }}
 

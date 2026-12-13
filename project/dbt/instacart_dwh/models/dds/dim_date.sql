@@ -1,7 +1,8 @@
 {{ config(
     materialized='table',
     post_hook=[
-        "{{ ensure_index('idx_dim_date_date', this, 'date') }}"
+        "{{ ensure_index('idx_dim_date_date', this, 'date') }}",
+        "ANALYZE {{ this }}"
     ]
 ) }}
 

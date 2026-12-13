@@ -7,7 +7,7 @@ services:
     image: postgres:16.11
     container_name: dwh-postgres
     restart: always
-    shm_size: 2gb   # /dev/shm для dynamic shared memory (parallel hash join/agg); дефолт 64MB ломает тяжёлые mart-модели
+    shm_size: 4gb   # /dev/shm для dynamic shared memory (parallel hash join/agg): 256MB work_mem × (лидер+2 воркера) × 2 agg-узла + parallel hash join ≈ 2.5GB; дефолт Docker 64MB и прежние 2GB ломали тяжёлые mart-модели (ENOSPC при resize DSM)
     # Тюнинг под WSL2 VM 6 CPU / 16 GB (стоковые дефолты Postgres — узкое место
     # тяжёлых mart-моделей: shared_buffers=128MB, work_mem=4MB, 2 parallel worker).
     # Память делится с Airflow/MinIO в той же VM, поэтому не максимум.
@@ -24,9 +24,9 @@ services:
       - -c
       - max_worker_processes=12
       - -c
-      - max_parallel_workers=6        # глобальный потолок = числу логических CPU VM
+      - max_parallel_workers=4        # ревью 13.12: потолок ниже числа CPU, чтобы лидеры dbt не множили воркеров сверх ядер
       - -c
-      - max_parallel_workers_per_gather=4
+      - max_parallel_workers_per_gather=2   # было 4: 4 потока dbt × (1+4) = 20 CPU-процессов на 6 ядрах роняли Airflow DNS/heartbeat
       - -c
       - max_parallel_maintenance_workers=4
       - -c

@@ -109,7 +109,7 @@ models:
         description: "Full English name of the day of week."
 
   - name: fct_orders_enriched
-    description: "Order fact with basket metrics: items count, reordered items, reorder rate, distinct products. Incremental (delete+insert by src_batch_num)."
+    description: "Order fact with basket metrics: items count, reordered items, reorder rate, distinct products. Incremental (delete+insert by src_batch_num); basket metrics are pre-aggregated per order_id from the batch slice of fct_order_items (batch index) before a 1:1 join to orders."
     data_tests:
       - dbt_utils.expression_is_true:
           arguments:
@@ -215,6 +215,22 @@ models:
         data_tests:
           - unique
           - not_null
+      - name: aisle_id
+        description: "FK to the product's aisle; convenient for BI joins and filters."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_aisles')
+                field: aisle_id
+      - name: department_id
+        description: "FK to the product's department; convenient for BI joins and filters."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_departments')
+                field: department_id
       - name: times_ordered
         description: "Total number of order lines containing the product."
         data_tests:
@@ -283,6 +299,14 @@ models:
         data_tests:
           - unique
           - not_null
+      - name: department_id
+        description: "FK to the aisle's department (from dds.dim_products, no extra join)."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_departments')
+                field: department_id
       - name: reorder_rate
         description: "Share of reordered order lines in the aisle, 0..1."
 
@@ -339,6 +363,22 @@ models:
         data_tests:
           - unique
           - not_null
+      - name: aisle_id
+        description: "FK to the product's aisle; convenient for BI joins and filters."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_aisles')
+                field: aisle_id
+      - name: department_id
+        description: "FK to the product's department; convenient for BI joins and filters."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_departments')
+                field: department_id
       - name: times_ordered
         description: "Total number of order lines containing the product."
       - name: first_position_rate
@@ -349,7 +389,7 @@ models:
         description: "Average position of the product in carts."
 
   - name: fct_product_cooccurrence
-    description: "Product co-occurrence pairs within the same basket (product_id_a < product_id_b) with support counts and ranking. Materialized view, cross-batch; support threshold = var('cooccurrence_min_support')."
+    description: "Product co-occurrence pairs within the same basket (product_id_a < product_id_b) with Association Rules metrics (support, confidence, lift) and ranking. Materialized view, cross-batch; support threshold = var('cooccurrence_min_support'). lift > 1 means the pair occurs more often than under independence."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -359,6 +399,26 @@ models:
       - dbt_utils.expression_is_true:
           arguments:
             expression: "product_id_a < product_id_b"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "support >= 0 and support <= 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "confidence_a_to_b >= 0 and confidence_a_to_b <= 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "confidence_b_to_a >= 0 and confidence_b_to_a <= 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "lift > 0"
+      # confidence >= support всегда (baskets_with_product <= baskets_total);
+      # обе метрики округлены до 6 знаков, поэтому неравенство сохраняется.
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "confidence_a_to_b >= support and confidence_b_to_a >= support"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "co_occurrence_count >= {{ var('cooccurrence_min_support', 50) }}"
     columns:
       - name: product_id_a
         description: "Lower product id of the pair."
@@ -368,14 +428,46 @@ models:
         description: "Higher product id of the pair."
         data_tests:
           - not_null
+      - name: aisle_id_a
+        description: "Aisle of product A; convenient for BI joins and filters."
+        data_tests:
+          - not_null
+      - name: department_id_a
+        description: "Department of product A; convenient for BI joins and filters."
+        data_tests:
+          - not_null
+      - name: aisle_id_b
+        description: "Aisle of product B; convenient for BI joins and filters."
+        data_tests:
+          - not_null
+      - name: department_id_b
+        description: "Department of product B; convenient for BI joins and filters."
+        data_tests:
+          - not_null
       - name: co_occurrence_count
-        description: "Number of baskets containing both products (support)."
+        description: "Number of baskets containing both products (support count)."
         data_tests:
           - dbt_utils.accepted_range:
               arguments:
                 min_value: 1
+      - name: support
+        description: "Share of all baskets containing the pair, 0..1, rounded to 6 digits."
+        data_tests:
+          - not_null
+      - name: confidence_a_to_b
+        description: "P(B in basket | A in basket), 0..1, rounded to 6 digits."
+        data_tests:
+          - not_null
+      - name: confidence_b_to_a
+        description: "P(A in basket | B in basket), 0..1, rounded to 6 digits."
+        data_tests:
+          - not_null
+      - name: lift
+        description: "support / (support_a * support_b); > 1 = positive association. Rounded to 4 digits."
+        data_tests:
+          - not_null
       - name: rank_by_cooccurrence
-        description: "Rank of the pair by support, 1 = most frequent pair."
+        description: "Rank of the pair by support count (ties broken by product_id_a, product_id_b), 1 = most frequent pair."
 
   - name: fct_user_retention
     description: "Monthly user retention matrix: cohort month x months since first order with active users, cohort size and retention rate. Materialized view, cross-batch."
@@ -406,3 +498,173 @@ models:
           - not_null
       - name: retention_rate
         description: "active_users / cohort_size, 0..1, rounded to 4 digits."
+
+  - name: fct_daily_orders_kpi
+    description: "Daily executive KPIs: orders, active/new/returning users, items, reordered items, basket size and reorder rate. Calendar attributes come from dds.dim_date by order_date (consistent with the synthetic date axis, unlike the raw order_dow in fct_hourly_order_patterns). Materialized view, cross-batch. Anchor-date artifact: the last day (order_anchor_date) holds ~40x the orders of neighbouring days and 100% of the user base (every user's last order is anchored there) - an expected peak on Executive Overview charts. avg_reorder_rate is the unweighted mean of basket rates; use total_reordered_items / total_items for weighted rates and week/month aggregation in BI."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "new_users + returning_users = active_users"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "active_users <= orders_count"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "total_items >= orders_count"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "avg_reorder_rate >= 0 and avg_reorder_rate <= 1"
+    columns:
+      - name: order_date
+        description: "Day of the orders; grain of the mart."
+        data_tests:
+          - unique
+          - not_null
+      - name: year
+        description: "Calendar year of order_date."
+        data_tests:
+          - not_null
+      - name: month
+        description: "Calendar month of order_date, 1..12."
+        data_tests:
+          - not_null
+      - name: week_start
+        description: "Monday of the week of order_date (date_trunc('week')); week grain for BI."
+        data_tests:
+          - not_null
+      - name: dow
+        description: "Day of week of order_date, 0=Sunday .. 6=Saturday (calendar dow, not raw order_dow)."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 6
+      - name: is_weekend
+        description: "True for Sunday (0) and Saturday (6) of order_date."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [ true, false ]
+                quote: false
+      - name: orders_count
+        description: "Number of orders placed on the day."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+      - name: active_users
+        description: "Distinct users who placed at least one order on the day."
+        data_tests:
+          - not_null
+      - name: new_users
+        description: "Users whose first order ever falls on this day (orders with order_number = 1; dense numbering guarded by assert_dense_order_number_per_user)."
+        data_tests:
+          - not_null
+      - name: returning_users
+        description: "active_users - new_users."
+        data_tests:
+          - not_null
+      - name: total_items
+        description: "Total basket items across the day's orders."
+        data_tests:
+          - not_null
+      - name: total_reordered_items
+        description: "Total reordered items across the day's orders; numerator for weighted reorder rate and week/month aggregation in BI."
+        data_tests:
+          - not_null
+      - name: avg_basket_size
+        description: "Average items per order on the day, rounded to 2 digits."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+      - name: avg_reorder_rate
+        description: "Unweighted average basket reorder rate on the day, 0..1, rounded to 4 digits."
+        data_tests:
+          - not_null
+
+  - name: fct_user_segments
+    description: "RFM-like behavioral segmentation without monetary metrics: recency/frequency/volume, reorder rate, favorite department and segment label. Incremental (delete+insert by src_batch_num): all orders and items of a user live in one batch (user_id % 30 invariant), no cross-user metrics - a full 33.8M-row recompute per batch is unnecessary. Dataset artifact: all last orders fall on var('order_anchor_date'), so recency_days = 0 for everyone; segments are driven by total_orders and user_reorder_rate (thresholds: vars segment_*)."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "user_reorder_rate >= 0 and user_reorder_rate <= 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "recency_days >= 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "total_orders >= 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "avg_days_between_orders is null or avg_days_between_orders >= 0"
+    columns:
+      - name: user_id
+        description: "Natural user key; grain of the mart."
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_users_current')
+                field: user_id
+      - name: src_batch_num
+        description: "Raw batch the user's orders came from (single batch per user invariant); lineage key of the incremental slice."
+        data_tests:
+          - not_null
+      - name: recency_days
+        description: "Days between the user's last order and MAX(order_date) of fct_orders_enriched (equals order_anchor_date when vars are consistent); 0 for all users on the full dataset (anchor-date artifact)."
+        data_tests:
+          - not_null
+      - name: first_order_date
+        description: "Date of the user's first order."
+        data_tests:
+          - not_null
+      - name: last_order_date
+        description: "Date of the user's last order."
+        data_tests:
+          - not_null
+      - name: total_orders
+        description: "Lifetime number of orders (Frequency)."
+        data_tests:
+          - not_null
+      - name: total_items
+        description: "Lifetime number of basket items (Volume)."
+        data_tests:
+          - not_null
+      - name: avg_basket_size
+        description: "Average items per order, rounded to 2 digits."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+      - name: avg_days_between_orders
+        description: "Average days_since_prior_order over orders 2+; NULL for single-order users."
+      - name: user_reorder_rate
+        description: "Lifetime share of reordered items, 0..1, rounded to 4 digits."
+        data_tests:
+          - not_null
+      - name: favorite_department_id
+        description: "Department with the most items purchased by the user (ties: smaller department_id)."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_departments')
+                field: department_id
+      - name: favorite_department
+        description: "Name of the favorite department."
+        data_tests:
+          - not_null
+      - name: user_segment
+        description: "Behavioral segment label: Champions, Loyal, Regular or 'Occasional / At Risk'."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [ 'Champions', 'Loyal', 'Regular', 'Occasional / At Risk' ]
