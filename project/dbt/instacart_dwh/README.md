@@ -22,6 +22,8 @@ dbt run  --select tag:dds --vars '{"batch_num": 5}'   # побатчевый inc
 dbt test --select tag:mart
 ```
 
+**Smoke-first**: правки SQL сначала проверять на мини-фикстуре — `bash scripts/smoke_dbt.sh` из `project/` (БД `instacart_smoke`, ~1 мин, три режима: первый прогон / incremental батча 1 / full-refresh mart). Полные прогоны на 33.8M строк — только после smoke.
+
 Правила:
 
 - `batch_num: -1` (по умолчанию) — incremental-модели не обрабатывают ничего (безопасный no-op).
