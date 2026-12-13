@@ -129,10 +129,20 @@ logger = logging.getLogger(__name__)
 # Configuration
 # =====================================================
 
-DBT_MARTS_RUN_SELECTOR = os.getenv('DBT_MARTS_RUN_SELECTOR', 'tag:mart')
-DBT_MARTS_TEST_SELECTOR = os.getenv('DBT_MARTS_TEST_SELECTOR', 'tag:mart')
+DBT_MARTS_RUN_SELECTOR = os.getenv(
+    'DBT_MARTS_RUN_SELECTOR',
+    'tag:mart --exclude tag:mv_heavy',
+)
+DBT_MARTS_TEST_SELECTOR = os.getenv(
+    'DBT_MARTS_TEST_SELECTOR',
+    'tag:mart --exclude tag:mv_heavy',
+)
 DBT_MARTS_FULL_REFRESH_SELECTOR = os.getenv(
     'DBT_MARTS_FULL_REFRESH_SELECTOR',
+    'tag:mart',
+)
+DBT_MARTS_FULL_REFRESH_TEST_SELECTOR = os.getenv(
+    'DBT_MARTS_FULL_REFRESH_TEST_SELECTOR',
     'tag:mart',
 )
 
@@ -277,12 +287,17 @@ def _reconstruct_dbt_commands(
         if full_refresh
         else DBT_MARTS_RUN_SELECTOR
     )
+    test_selector = (
+        DBT_MARTS_FULL_REFRESH_TEST_SELECTOR
+        if full_refresh
+        else DBT_MARTS_TEST_SELECTOR
+    )
 
     full_refresh_flag = '--full-refresh ' if full_refresh else ''
 
     return (
         f'dbt run {full_refresh_flag}--select {run_selector} --vars {dbt_vars_json}',
-        f'dbt test --select {DBT_MARTS_TEST_SELECTOR} --vars {dbt_vars_json}',
+        f'dbt test --select {test_selector} --vars {dbt_vars_json}',
     )
 
 
@@ -454,10 +469,23 @@ def run_dbt_marts(contract: dict) -> dict:
 
 @task
 def run_dbt_marts_tests(contract: dict) -> dict:
-    """Запускает dbt test для mart."""
+    """
+    Запускает dbt test для mart.
+
+    Селектор симметричен run_dbt_marts: при per-batch прогоне (full_refresh=false)
+    тестируется DBT_MARTS_TEST_SELECTOR (без mv_heavy — эти MV могут отсутствовать
+    после DROP ... CASCADE при пересборке dds.dim_products/staging в DDS-DAG);
+    при full_refresh=true тестируется весь tag:mart (включая mv_heavy).
+    """
+    full_refresh = bool(contract.get('full_refresh') or False)
+    selector = (
+        DBT_MARTS_FULL_REFRESH_TEST_SELECTOR
+        if full_refresh
+        else DBT_MARTS_TEST_SELECTOR
+    )
     return run_dbt(
         'test',
-        DBT_MARTS_TEST_SELECTOR,
+        selector,
         _dbt_vars(contract),
         timeout_seconds=DBT_MARTS_TIMEOUT_SECONDS,
         require_selector=True,
