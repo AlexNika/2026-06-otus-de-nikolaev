@@ -43,6 +43,17 @@ vars:
   # пары товаров, встретившиеся вместе в заказах не менее N раз.
   cooccurrence_min_support: 50
 
+  # Пороги сегментации mart.fct_user_segments (RFM без стоимостных метрик).
+  # Калиброваны по распределению датасета: total_orders p50=10, p75=20, p90=37;
+  # user_reorder_rate p50~0.44, p75~0.60. Recency в сегментации не участвует:
+  # из-за якорных дат последний заказ всех пользователей приходится на
+  # order_anchor_date (recency_days = 0 у всех).
+  segment_champions_min_orders: 30
+  segment_champions_min_reorder_rate: 0.6
+  segment_loyal_min_orders: 10
+  segment_loyal_min_reorder_rate: 0.4
+  segment_regular_min_orders: 4
+
   # Запас дней для dim_date:
   # 365 = min(order_date) - 365 days .. max(order_date) + 365 days
   # 0   = без запаса

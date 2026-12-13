@@ -8,7 +8,9 @@
 SELECT
     op.product_id,
     p.product_name,
+    p.aisle_id,
     p.aisle_name,
+    p.department_id,
     p.department_name,
 
     COUNT(*) AS times_ordered,
@@ -39,4 +41,5 @@ FROM {{ ref('fct_order_items') }} op
         JOIN {{ ref('dim_products') }} p
             ON p.product_id = op.product_id
 GROUP BY
-    op.product_id, p.product_name, p.aisle_name, p.department_name
+    op.product_id, p.product_name, p.aisle_id, p.aisle_name,
+    p.department_id, p.department_name

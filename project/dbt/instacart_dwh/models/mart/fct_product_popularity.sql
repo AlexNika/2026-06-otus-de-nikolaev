@@ -13,7 +13,9 @@ WITH total_orders AS (
 SELECT
     p.product_id,
     p.product_name,
+    p.aisle_id,
     p.aisle_name,
+    p.department_id,
     p.department_name,
     COUNT(*)                                          AS times_ordered,
     COUNT(DISTINCT o.user_id)                         AS unique_buyers,
@@ -30,4 +32,5 @@ JOIN {{ ref('dim_products') }} p
     ON op.product_id = p.product_id
 CROSS JOIN total_orders t
 GROUP BY
-    p.product_id, p.product_name, p.aisle_name, p.department_name
+    p.product_id, p.product_name, p.aisle_id, p.aisle_name,
+    p.department_id, p.department_name

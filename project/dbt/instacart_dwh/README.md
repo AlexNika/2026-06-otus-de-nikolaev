@@ -94,6 +94,8 @@ dbt test --select tag:mart
 
 ### Факты (incremental-таблицы, delete+insert по `src_batch_num`)
 
+В `fct_orders_enriched` и `fct_user_order_history` батч-предикат в incremental-режиме применяется и к `fct_orders` (`WHERE`), и к присоединяемым позициям (`ON` левого join по `op.src_batch_num`): семантика `LEFT JOIN` сохраняется, а планировщик может использовать индекс `idx_fct_order_items_batch_num` вместо перебора всех позиций.
+
 **fct_orders_enriched** — заказы с метриками корзины. Зерно: заказ.
 `order_id`, `user_id`, `order_date/dow/hour_of_day`, `order_number`, `days_since_prior_order`, `src_source`, `src_batch_num` + `items_count` (позиций в корзине), `reordered_items_count`, `reorder_rate` (доля повторных покупок в корзине, 0..1), `distinct_products_count`.
 Как пользоваться: основная витрина «заказ = строка» для дашбордов по динамике заказов, размеру корзины, доле реордеров; фильтры по `src_source`/датам; join к `dim_users_current` по `user_id`, к `dim_order_time` по `(order_dow, order_hour_of_day)`.
@@ -113,11 +115,11 @@ dbt test --select tag:mart
 Как пользоваться: топ самых «повторно покупаемых» товаров (rank_by_reorder_rate = 1 — максимум); ожидается лидерство бананов/ягод/молока.
 
 **fct_product_popularity** — популярность товаров. Зерно: товар.
-`times_ordered` (сколько раз товар попадал в корзины), `unique_buyers`, `avg_cart_position` (средняя позиция добавления в корзину, округл. 2), `share_of_orders` (доля всех заказов с товаром, 0..1), `popularity_rank`.
+`times_ordered` (сколько раз товар попадал в корзины), `unique_buyers`, `avg_cart_position` (средняя позиция добавления в корзину, округл. 2), `share_of_orders` (доля всех заказов с товаром, 0..1), `popularity_rank` + `aisle_id`/`department_id` и имена полки/департамента (удобные связи и фильтры в DataLens).
 Как пользоваться: рейтинг продаж, охват аудитории товаром; `share_of_orders` — для диаграмм вклада.
 
 **fct_cart_position_analysis** — позиции товаров в корзине. Зерно: товар.
-`times_ordered`, `unique_buyers`, `avg_cart_position`, `median_cart_position`, `first_position_count/rate` (доля корзин, где товар добавили первым), `reorder_rate`.
+`times_ordered`, `unique_buyers`, `avg_cart_position`, `median_cart_position`, `first_position_count/rate` (доля корзин, где товар добавили первым), `reorder_rate` + `aisle_id`/`department_id` и имена полки/департамента.
 Как пользоваться: проверка гипотез «товары первой необходимости добавляют в корзину первыми»; связь позиции и реордера.
 
 **fct_hourly_order_patterns** — суточная/недельная активность. Зерно: (день недели, час) — 168 строк.
@@ -126,18 +128,35 @@ dbt test --select tag:mart
 
 **fct_department_summary** — итоги по департаментам (21 строка): `products_count`, `times_ordered`, `unique_buyers`, `reorder_rate`, `rank_by_orders`. Верхнеуровневая структура продаж.
 
-**fct_aisle_summary** — итоги по полкам внутри департаментов (134 строки): те же метрики + `rank_by_orders_in_dept` (ранг полки в департаменте). Детализация department-витрины.
+**fct_aisle_summary** — итоги по полкам внутри департаментов (134 строки): те же метрики + `department_id`/`department_name` (берутся из `dds.dim_products`, без лишнего join) и `rank_by_orders_in_dept` (ранг полки в департаменте). Детализация department-витрины.
 
-**fct_product_cooccurrence** — пары товаров, которые покупают вместе. Зерно: неупорядоченная пара (`product_id_a < product_id_b`), порог поддержки — `var('cooccurrence_min_support')` (по умолчанию 50 совместных заказов), ~600 тыс. пар.
-Колонки: id/имена/департаменты обоих товаров, `co_occurrence_count`, `rank_by_cooccurrence`.
-Как пользоваться: market-basket analysis — «с этим товаром покупают» (фильтр по `product_id_a` или `product_id_b` + сортировка по `co_occurrence_count`), рекомендации, планирование выкладки. Пересчёт ~2.5 мин — приемлем для ночного REFRESH.
+**fct_product_cooccurrence** — пары товаров, которые покупают вместе, с метриками Association Rules. Зерно: неупорядоченная пара (`product_id_a < product_id_b`), порог поддержки — `var('cooccurrence_min_support')` (по умолчанию 50 совместных заказов), ~600 тыс. пар.
+Колонки: id/имена/полки/департаменты обоих товаров, `co_occurrence_count`, `support` (доля корзин с парой, 0..1), `confidence_a_to_b` / `confidence_b_to_a` (условные вероятности «в корзине с A есть B» и наоборот, 0..1), `lift` (`support / (support_a * support_b)`; > 1 — товары встречаются вместе чаще, чем при независимости), `rank_by_cooccurrence`.
+Как пользоваться: market-basket analysis — «с этим товаром покупают» (фильтр по `product_id_a`/`product_id_b` или департаменту), рекомендации и планирование выкладки. Сортировка по `co_occurrence_count` даёт популярные пары (бананы), сортировка по `lift` — реальные связки товаров. Пересчёт на полном датасете (33.8M позиций, ~600 тыс. пар после фильтра) — ~28 мин при 4 потоках dbt: self-join порождает ~150 млн промежуточных пар, поэтому REFRESH планируется на ночной прогон (таймаут mart-этапа 2 ч это покрывает).
 
 **fct_user_retention** — матрица удержания пользователей по месяцам. Зерно: (когорта, смещение в месяцах).
 `cohort_month` (месяц первого заказа), `months_since_first`, `active_users`, `orders_count`, `cohort_size`, `retention_rate` (active/cohort, 0..1).
 Как пользоваться: классическая retention-таблица/heat-map для DataLens — строки `cohort_month`, колонки `months_since_first`, значение `retention_rate`. Особенность датасета: даты заказов синтетически восстановлены от якорной даты и сжаты во времени, поэтому фактический retention близок к 1.0 — витрина демонстрирует механику когортного анализа, а не реальное затухание.
+
+**fct_daily_orders_kpi** — дневные KPI для Executive Overview. Зерно: `order_date` (366 дней на полном датасете).
+Календарные атрибуты `year`, `month`, `week_start` (понедельник недели), `dow`, `is_weekend` берутся из `dds.dim_date` по `order_date` — консистентны с синтетической осью времени (в отличие от `fct_hourly_order_patterns`, где используется сырой `order_dow`).
+Метрики: `orders_count`, `active_users`, `new_users` (первый заказ пользователя пришёлся на этот день, по `dim_users_current.first_order_date`), `returning_users` (= `active_users - new_users`), `total_items`, `avg_basket_size`, `avg_reorder_rate`.
+Как пользоваться: KPI-карточки и динамика заказов/корзины по дням и неделям в DataLens; фильтры «будни vs выходные» (`is_weekend`), агрегация по `week_start`/`month`.
+
+**fct_user_segments** — RFM-подобная сегментация клиентов без стоимостных метрик. Зерно: `user_id` (206 тыс. строк).
+Метрики: `recency_days` (от `var('order_anchor_date')` до последнего заказа), `total_orders` (Frequency), `total_items` / `avg_basket_size` (Volume), `avg_days_between_orders` (среднее `days_since_prior_order` по заказам 2+; NULL для пользователей с одним заказом), `user_reorder_rate` (пожизненная доля повторных покупок), `favorite_department_id`/`favorite_department` (департамент с наибольшим числом купленных позиций), `user_segment`.
+Сегменты (пороги — `vars segment_*` в `dbt_project.yml`, калиброваны по распределению датасета):
+- `Champions` — `total_orders >= 30` и `user_reorder_rate >= 0.6`;
+- `Loyal` — `total_orders >= 10` и `user_reorder_rate >= 0.4`;
+- `Regular` — `total_orders >= 4`;
+- `Occasional / At Risk` — остальные.
+Особенность датасета: последний заказ каждого пользователя приходится на якорную дату, поэтому `recency_days = 0` у всех (аналогично retention ~ 1.0) — сегментация опирается на Frequency и лояльность, а не на Recency.
+Как пользоваться: распределение клиентов по сегментам, сравнение сегментов по размеру корзины и reorder rate, фильтр по любимому департаменту; join к `dim_users_current` по `user_id`.
 
 ### Сингулярные тесты (`tests/mart/`)
 
 - `assert_one_batch_per_user` — все заказы пользователя в одном батче (условие корректности incremental-стратегии mart).
 - `assert_dense_order_number_per_user` — нумерация заказов пользователя плотная, с 1 (валидирует `cumulative_orders = order_number`).
 - `assert_fct_orders_enriched_matches_dds` — mart-факт заказов не теряет/не дублирует строки относительно dds.
+- `assert_fct_daily_orders_kpi_matches_enriched` — сумма `orders_count`/`total_items` дневных KPI сходится с `fct_orders_enriched`.
+- `assert_fct_user_segments_matches_users` — сегментация покрывает ровно текущий срез SCD2, `total_orders` совпадает с измерением.

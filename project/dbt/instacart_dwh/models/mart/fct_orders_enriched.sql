@@ -31,6 +31,9 @@ FROM {{ ref('fct_orders') }} o
          LEFT JOIN {{ ref('fct_order_items') }} op
               ON o.order_id = op.order_id
 {% if is_incremental() %}
+             -- батч-предикат в ON (не в WHERE): сохраняем семантику LEFT JOIN
+             -- и даём планировщику использовать idx_fct_order_items_batch_num
+             AND op.src_batch_num = {{ var('batch_num', -1) | int }}
 WHERE o.src_batch_num = {{ var('batch_num', -1) | int }}
 {% endif %}
 GROUP BY o.order_id, o.user_id, o.order_date, o.order_dow,
