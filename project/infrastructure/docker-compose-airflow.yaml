@@ -303,8 +303,11 @@ services:
         # Используем setpriv с фактическим AIRFLOW_UID:0 вместо `su airflow` (UID 50000):
         # на Linux bind-mount /opt/dbt принадлежит хостовому пользователю (обычно 1000),
         # и dbt deps от UID 50000 падает с PermissionError при создании dbt_packages/.
+        # USER/LOGNAME обязательны: UID 1000 отсутствует в /etc/passwd контейнера, и без них
+        # getpass.getuser() в Airflow CLI падает с OSError (в обычных контейнерах Airflow
+        # это закрывает /entrypoint через nss_wrapper, а у airflow-init entrypoint=/bin/bash).
         setpriv --reuid="${AIRFLOW_UID:-50000}" --regid=0 --clear-groups \
-          env HOME=/home/airflow /bin/bash <<'EOSU'
+          env HOME=/home/airflow USER=airflow LOGNAME=airflow /bin/bash <<'EOSU'
         set -euo pipefail
         dwh_conn_id="$${POSTGRES_CONN_ID:-dwh_postgres}"
         minio_conn_id="$${MINIO_CONN_ID:-minio_s3}"
