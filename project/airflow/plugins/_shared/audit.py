@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.sdk.exceptions import AirflowFailException
 
 from _shared.config import BATCH_CONTRACT_VAR
 from _shared.contract import load_contract
@@ -111,3 +112,26 @@ def insert_dbt_run(
             message,
         ),
     )
+
+
+def fail_if_audit_failed(
+    status: str,
+    *,
+    dag_id: str,
+    batch_num: int | None,
+    message: str,
+) -> None:
+    """
+    Роняет конечную audit-задачу (TriggerRule.ALL_DONE), если аудит зафиксировал FAILED.
+
+    В Airflow статус DagRun определяется по статусам leaf-задач. Без этого
+    успешная запись FAILED в control.dbt_runs маскировала падение upstream-задач:
+    DagRun получал state=success, а TriggerDagRunOperator в оркестраторе
+    продолжал следующий этап вместо остановки конвейера.
+    AirflowFailException завершает задачу без повторных попыток (retries),
+    чтобы не плодить дубликаты строк в control.dbt_runs.
+    """
+    if status != 'SUCCESS':
+        raise AirflowFailException(
+            f'{dag_id} failed for batch_num={batch_num}: {message}'
+        )

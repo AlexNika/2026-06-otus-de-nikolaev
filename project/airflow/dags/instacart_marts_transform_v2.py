@@ -103,6 +103,7 @@ from airflow.sdk import Param, dag, task, TriggerRule
 from _shared.audit import (
     audit_status,
     collect_task_states,
+    fail_if_audit_failed,
     insert_dbt_run,
     resolve_audit_batch_num,
 )
@@ -517,6 +518,13 @@ def log_dbt_result(**context) -> dict:
         batch_num=batch_num,
         dbt_command=dbt_command,
         status=status,
+        message=message,
+    )
+
+    fail_if_audit_failed(
+        status,
+        dag_id=str(context.get('dag_id') or 'instacart_marts_transform_v2'),
+        batch_num=batch_num,
         message=message,
     )
 

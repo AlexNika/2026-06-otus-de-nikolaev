@@ -126,7 +126,7 @@ except ImportError as e:
 
 from airflow.sdk import Param, dag, task, TriggerRule
 
-from _shared.audit import insert_dbt_run
+from _shared.audit import fail_if_audit_failed, insert_dbt_run
 from _shared.config import (
     COMMON_DAG_ARGS,
     NUM_BATCHES,
@@ -423,6 +423,13 @@ def log_orchestrator_result(**context) -> dict:
         batch_num=batch_num,
         dbt_command=command,
         status=status,
+        message=message,
+    )
+
+    fail_if_audit_failed(
+        status,
+        dag_id=str(context.get('dag_id') or 'instacart_orchestrator_v2'),
+        batch_num=batch_num,
         message=message,
     )
 
