@@ -7,34 +7,34 @@ services:
     image: postgres:16.11
     container_name: dwh-postgres
     restart: always
-    shm_size: 4gb   # /dev/shm для dynamic shared memory (parallel hash join/agg): 256MB work_mem × (лидер+2 воркера) × 2 agg-узла + parallel hash join ≈ 2.5GB; дефолт Docker 64MB и прежние 2GB ломали тяжёлые mart-модели (ENOSPC при resize DSM)
-    # Тюнинг под WSL2 VM 6 CPU / 16 GB (стоковые дефолты Postgres — узкое место
-    # тяжёлых mart-моделей: shared_buffers=128MB, work_mem=4MB, 2 parallel worker).
-    # Память делится с Airflow/MinIO в той же VM, поэтому не максимум.
+    shm_size: ${PG_SHM_SIZE:-4gb}   # /dev/shm для dynamic shared memory (parallel hash join/agg); дефолт 4gb под WSL2 16GB, на MS-01 (64GB) можно задать 8gb в project/.env
+    # Параметры Postgres вынесены в PG_* переменные (project/.env) с безопасными
+    # дефолтами под WSL2 VM 6 CPU / 16 GB. На сервере (например MS-01 24 CPU / 64 GB)
+    # переопределяются в project/.env без правки compose-файла.
     command:
       - postgres
       - -c
-      - shared_buffers=6GB            # сток 128MB при БД 16GB; VM 16GB делится с Airflow/MinIO
+      - shared_buffers=${PG_SHARED_BUFFERS:-6GB}
       - -c
-      - effective_cache_size=10GB     # оценка кэша для планировщика (shared_buffers + page cache VM)
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-10GB}
       - -c
-      - work_mem=64MB                 # сток 4MB: hash join/agg по ~34M строк лились на диск
+      - work_mem=${PG_WORK_MEM:-64MB}
       - -c
-      - maintenance_work_mem=2GB      # REFRESH MATERIALIZED VIEW / CREATE INDEX
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-2GB}
       - -c
-      - max_worker_processes=12
+      - max_worker_processes=${PG_MAX_WORKER_PROCESSES:-12}
       - -c
-      - max_parallel_workers=4        # ревью 13.12: потолок ниже числа CPU, чтобы лидеры dbt не множили воркеров сверх ядер
+      - max_parallel_workers=${PG_MAX_PARALLEL_WORKERS:-4}
       - -c
-      - max_parallel_workers_per_gather=2   # было 4: 4 потока dbt × (1+4) = 20 CPU-процессов на 6 ядрах роняли Airflow DNS/heartbeat
+      - max_parallel_workers_per_gather=${PG_MAX_PARALLEL_WORKERS_PER_GATHER:-2}
       - -c
-      - max_parallel_maintenance_workers=4
+      - max_parallel_maintenance_workers=${PG_MAX_PARALLEL_MAINTENANCE_WORKERS:-4}
       - -c
-      - max_wal_size=4GB              # реже чекпоинты при тяжёлой записи (REFRESH MV)
+      - max_wal_size=${PG_MAX_WAL_SIZE:-4GB}
       - -c
-      - random_page_cost=1.1          # NVMe/SSD: index scan дешевле в глазах планировщика
+      - random_page_cost=${PG_RANDOM_PAGE_COST:-1.1}
       - -c
-      - effective_io_concurrency=200
+      - effective_io_concurrency=${PG_EFFECTIVE_IO_CONCURRENCY:-200}
     environment:
       POSTGRES_DB: ${INSTACART_DATASOURCE_DBNAME:-instacart}
       POSTGRES_USER: ${INSTACART_DATASOURCE_USERNAME:-instacart}
