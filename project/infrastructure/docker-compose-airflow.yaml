@@ -80,6 +80,7 @@ x-airflow-common:
     _PIP_ADDITIONAL_REQUIREMENTS: ${_PIP_ADDITIONAL_REQUIREMENTS:-}
     # The following line can be used to set a custom config file, stored in the local config folder
     # AIRFLOW_CONFIG: '/opt/airflow/config/airflow.cfg'
+    AIRFLOW__CORE__DAG_INCLUDE_LIST: '*.py'
   volumes:
     - ${AIRFLOW_PROJ_DIR:-../airflow}/dags:/opt/airflow/dags
     - ${AIRFLOW_PROJ_DIR:-../airflow}/logs:/opt/airflow/logs

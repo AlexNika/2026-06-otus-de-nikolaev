@@ -7,6 +7,34 @@ services:
     image: postgres:16.11
     container_name: dwh-postgres
     restart: always
+    shm_size: 2gb   # /dev/shm для dynamic shared memory (parallel hash join/agg); дефолт 64MB ломает тяжёлые mart-модели
+    # Тюнинг под WSL2 VM 6 CPU / 16 GB (стоковые дефолты Postgres — узкое место
+    # тяжёлых mart-моделей: shared_buffers=128MB, work_mem=4MB, 2 parallel worker).
+    # Память делится с Airflow/MinIO в той же VM, поэтому не максимум.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=6GB            # сток 128MB при БД 16GB; VM 16GB делится с Airflow/MinIO
+      - -c
+      - effective_cache_size=10GB     # оценка кэша для планировщика (shared_buffers + page cache VM)
+      - -c
+      - work_mem=64MB                 # сток 4MB: hash join/agg по ~34M строк лились на диск
+      - -c
+      - maintenance_work_mem=2GB      # REFRESH MATERIALIZED VIEW / CREATE INDEX
+      - -c
+      - max_worker_processes=12
+      - -c
+      - max_parallel_workers=6        # глобальный потолок = числу логических CPU VM
+      - -c
+      - max_parallel_workers_per_gather=4
+      - -c
+      - max_parallel_maintenance_workers=4
+      - -c
+      - max_wal_size=4GB              # реже чекпоинты при тяжёлой записи (REFRESH MV)
+      - -c
+      - random_page_cost=1.1          # NVMe/SSD: index scan дешевле в глазах планировщика
+      - -c
+      - effective_io_concurrency=200
     environment:
       POSTGRES_DB: ${INSTACART_DATASOURCE_DBNAME:-instacart}
       POSTGRES_USER: ${INSTACART_DATASOURCE_USERNAME:-instacart}

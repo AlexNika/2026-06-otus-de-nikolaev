@@ -1,0 +1,217 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: "Calendar dimension for synthetic order dates"
+    columns:
+      - name: date
+        description: "Calendar date"
+        quote: true
+        data_tests:
+          - unique
+          - not_null
+
+      - name: day_of_week
+        description: "PostgreSQL DOW: 0 = Sunday, 6 = Saturday"
+        data_tests:
+          - not_null
+
+      - name: month
+        description: "Month number"
+        data_tests:
+          - not_null
+
+      - name: year
+        description: "Year"
+        data_tests:
+          - not_null
+
+      - name: is_weekend
+        description: "True for Saturday and Sunday"
+        data_tests:
+          - not_null
+
+  - name: dim_products
+    description: "Product dimension enriched with aisle and department names"
+    columns:
+      - name: product_id
+        data_tests:
+          - unique
+          - not_null
+
+      - name: product_name
+        data_tests:
+          - not_null
+
+      - name: aisle_id
+        data_tests:
+          - not_null
+
+      - name: aisle_name
+        data_tests:
+          - not_null
+
+      - name: department_id
+        data_tests:
+          - not_null
+
+      - name: department_name
+        data_tests:
+          - not_null
+
+  - name: dim_users
+    description: "User dimension with SCD Type 2 history"
+    columns:
+      - name: user_sk
+        description: "Surrogate key for SCD Type 2 version"
+        data_tests:
+          - unique
+          - not_null
+
+      - name: user_id
+        description: "Business key"
+        data_tests:
+          - not_null
+
+      - name: valid_from
+        description: "Version start date (equals first_order_date for the initial version)"
+        data_tests:
+          - not_null
+
+      - name: valid_to
+        description: "Version end date (exclusive boundary of the next version). NULL for current version"
+
+      - name: current_flag
+        description: "True for current version"
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [true, false]
+
+      - name: first_order_date
+        description: "Earliest order date of the user across all batches"
+        data_tests:
+          - not_null
+
+      - name: last_order_date
+        description: "Latest order date of the user across all batches"
+        data_tests:
+          - not_null
+
+      - name: total_orders
+        description: "Number of distinct orders of the user"
+        data_tests:
+          - not_null
+
+      - name: total_distinct_products
+        description: "Number of distinct products across all user orders (superset of the task contract's total_products)"
+        data_tests:
+          - not_null
+
+      - name: total_order_items
+        description: "Number of order line items across all user orders"
+        data_tests:
+          - not_null
+
+      - name: src_batch_num
+        description: "Source load batch number (max across user orders; lineage only, not part of SCD2 change detection)"
+        data_tests:
+          - not_null
+
+  - name: fct_orders
+    description: "Order fact table"
+    columns:
+      - name: order_id
+        data_tests:
+          - unique
+          - not_null
+
+      - name: user_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_users')
+                field: user_id
+
+      - name: order_date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date
+
+      - name: order_dow
+        data_tests:
+          - not_null
+
+      - name: order_hour_of_day
+        data_tests:
+          - not_null
+
+      - name: days_since_prior_order
+        description: "NULL is allowed for first order"
+
+      - name: order_number
+        data_tests:
+          - not_null
+
+      - name: src_source
+        description: "Currently derived from eval_set"
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['prior', 'train']
+
+      - name: src_batch_num
+        data_tests:
+          - not_null
+
+  - name: fct_order_items
+    description: "Order item fact table"
+    columns:
+      - name: order_product_sk
+        data_tests:
+          - unique
+          - not_null
+
+      - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_orders')
+                field: order_id
+
+      - name: product_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_products')
+                field: product_id
+
+      - name: add_to_cart_order
+        data_tests:
+          - not_null
+
+      - name: reordered
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [true, false]
+
+      - name: src_source
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['prior', 'train']
+
+      - name: src_batch_num
+        data_tests:
+          - not_null

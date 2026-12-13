@@ -1,0 +1,50 @@
+name: 'instacart_dwh'
+version: '1.0.0'
+
+profile: 'instacart_dwh'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets: ["target", "logs"]
+
+models:
+  instacart_dwh:
+    staging:
+      +materialized: view
+      +schema: staging
+      +tags:
+        - 'staging'
+
+    dds:
+      +materialized: table
+      +schema: dds
+      +tags:
+        - 'dds'
+
+    mart:
+      +materialized: materialized_view
+      +schema: mart
+      +tags:
+        - 'mart'
+
+vars:
+  order_anchor_date: "2026-01-15"
+
+  # Используется в incremental-моделях DDS.
+  # Airflow будет переопределять его через --vars.
+  batch_num: -1
+
+  # Порог поддержки для mart.fct_product_cooccurrence:
+  # пары товаров, встретившиеся вместе в заказах не менее N раз.
+  cooccurrence_min_support: 50
+
+  # Запас дней для dim_date:
+  # 365 = min(order_date) - 365 days .. max(order_date) + 365 days
+  # 0   = без запаса
+  # -1  = без запаса, динамически из stg_orders
+  dim_date_padding_days: 365
