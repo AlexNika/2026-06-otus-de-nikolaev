@@ -1,0 +1,12 @@
+instacart_dwh:
+  outputs:
+    dev:
+      dbname: "{{ env_var('INSTACART_DATASOURCE_DBNAME') }}"
+      host: "dwh-postgres"
+      password: "{{ env_var('INSTACART_DATASOURCE_PASSWORD') }}"
+      port: 5432
+      schema: staging
+      threads: 4
+      type: postgres
+      user: "{{ env_var('INSTACART_DATASOURCE_USERNAME') }}"
+  target: dev

@@ -1,0 +1,24 @@
+# Локальные дельты для docker-compose-datalens.yaml (смержится с ним через include: path)
+# Профиль нужен, чтобы тяжёлый стек DataLens (9 контейнеров) не поднимался вместе с основным:
+#   docker compose --profile datalens up -d   — всё вместе
+#   docker compose up -d                      — только DWH + Airflow + MinIO
+# Важно: ps/logs/down без --profile datalens эти сервисы не видят.
+services:
+  postgres:
+    profiles: [datalens]
+  temporal:
+    profiles: [datalens]
+  control-api:
+    profiles: [datalens]
+  data-api:
+    profiles: [datalens]
+  us:
+    profiles: [datalens]
+  ui-api:
+    profiles: [datalens]
+  meta-manager:
+    profiles: [datalens]
+  auth:
+    profiles: [datalens]
+  ui:
+    profiles: [datalens]

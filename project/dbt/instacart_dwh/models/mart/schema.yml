@@ -1,0 +1,408 @@
+version: 2
+
+models:
+  - name: dim_aisles
+    description: "Aisles dimension from staging (134 rows). Groups products into retail aisles."
+    columns:
+      - name: aisle_id
+        description: "Surrogate-free natural key of the aisle."
+        data_tests:
+          - unique
+          - not_null
+      - name: aisle_name
+        description: "Human-readable aisle name."
+        data_tests:
+          - not_null
+
+  - name: dim_departments
+    description: "Departments dimension from staging (21 rows). Top-level product grouping."
+    columns:
+      - name: department_id
+        description: "Natural key of the department."
+        data_tests:
+          - unique
+          - not_null
+      - name: department_name
+        description: "Human-readable department name."
+        data_tests:
+          - not_null
+
+  - name: dim_products_current
+    description: "Product dimension enriched with aisle and department names. Mart-facing view over the dds product dimension."
+    columns:
+      - name: product_id
+        description: "Natural key of the product."
+        data_tests:
+          - unique
+          - not_null
+      - name: product_name
+        description: "Product name."
+        data_tests:
+          - not_null
+      - name: aisle_name
+        description: "Aisle the product belongs to."
+        data_tests:
+          - not_null
+      - name: department_name
+        description: "Department the product belongs to."
+        data_tests:
+          - not_null
+
+  - name: dim_users_current
+    description: "The current slice of users from SCD2 (current_flag = true). One row per user."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "total_orders >= 1"
+    columns:
+      - name: user_sk
+        description: "Surrogate key of the SCD2 user version."
+        data_tests:
+          - unique
+          - not_null
+      - name: user_id
+        description: "Natural user key; unique within the current slice."
+        data_tests:
+          - unique
+          - not_null
+      - name: first_order_date
+        description: "Date of the user's first order."
+        data_tests:
+          - not_null
+      - name: total_orders
+        description: "Lifetime number of orders of the user."
+
+  - name: dim_order_time
+    description: "Time dimension: every day-of-week x hour combination with calendar attributes (weekend flag, day part)."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - dow
+              - hour
+    columns:
+      - name: dow
+        description: "Day of week, 0=Sunday .. 6=Saturday."
+        data_tests:
+          - not_null
+      - name: hour
+        description: "Hour of day, 0..23."
+        data_tests:
+          - not_null
+      - name: is_weekend
+        description: "True for Sunday (0) and Saturday (6)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [ 'true', 'false' ]
+      - name: day_part
+        description: "Part of the day: morning (5-11), day (12-17), evening (18-22), night (23-4)."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [ 'morning', 'day', 'evening', 'night' ]
+      - name: hour_label
+        description: "Zero-padded hour label HH24:MI for BI axes."
+      - name: dow_name
+        description: "Full English name of the day of week."
+
+  - name: fct_orders_enriched
+    description: "Order fact with basket metrics: items count, reordered items, reorder rate, distinct products. Incremental (delete+insert by src_batch_num)."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "reorder_rate >= 0 and reorder_rate <= 1"
+    columns:
+      - name: order_id
+        description: "Natural key of the order; grain of the table."
+        data_tests:
+          - unique
+          - not_null
+      - name: user_id
+        description: "FK to the user who placed the order."
+        data_tests:
+          - not_null
+      - name: order_date
+        description: "Date of the order."
+        data_tests:
+          - not_null
+      - name: src_source
+        description: "Source eval_set of the order: prior or train."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [ 'prior', 'train' ]
+      - name: src_batch_num
+        description: "Raw batch the order came from; incremental predicate key."
+        data_tests:
+          - not_null
+      - name: items_count
+        description: "Number of products in the basket."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+      - name: reorder_rate
+        description: "Share of reordered items in the basket, 0..1."
+
+  - name: fct_order_items_enriched
+    description: "Detail order item fact table (one row = one product in the basket), enriched with product, aisle and department keys and order time attributes. Incremental (delete+insert by src_batch_num)."
+    columns:
+      - name: order_product_sk
+        description: "Surrogate key of the order-product pair; grain of the table."
+        data_tests:
+          - unique
+          - not_null
+      - name: order_id
+        description: "FK to the parent order."
+        data_tests:
+          - not_null
+      - name: user_id
+        description: "FK to the user who placed the order."
+        data_tests:
+          - not_null
+      - name: product_id
+        description: "FK to the ordered product."
+        data_tests:
+          - not_null
+      - name: src_batch_num
+        description: "Raw batch the record came from; incremental predicate key."
+        data_tests:
+          - not_null
+      - name: add_to_cart_order
+        description: "Position of the product in the cart, 1-based."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+
+  - name: fct_reorder_summary
+    description: "Summary of reorders by product: order counts, reorder count/rate and rankings. Materialized view, refreshed on each run."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "reorder_rate >= 0 and reorder_rate <= 1"
+    columns:
+      - name: product_id
+        description: "Natural key of the product; grain of the mart."
+        data_tests:
+          - unique
+          - not_null
+      - name: reorder_rate
+        description: "Share of reordered occurrences of the product, 0..1."
+      - name: rank_by_reorder_rate
+        description: "Rank of the product by reorder rate, 1 = highest."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+
+  - name: fct_product_popularity
+    description: "Product popularity: times ordered, unique buyers, average cart position, share of all orders and popularity rank. Materialized view."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "share_of_orders >= 0 and share_of_orders <= 1"
+    columns:
+      - name: product_id
+        description: "Natural key of the product; grain of the mart."
+        data_tests:
+          - unique
+          - not_null
+      - name: times_ordered
+        description: "Total number of order lines containing the product."
+        data_tests:
+          - not_null
+      - name: avg_cart_position
+        description: "Average position of the product in carts, rounded to 2 digits."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+      - name: share_of_orders
+        description: "Share of all orders that contain the product, 0..1."
+
+  - name: fct_hourly_order_patterns
+    description: "Distribution of orders by day of week and hour with basket metrics; joined to dim_order_time for weekend/day-part attributes. Materialized view."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - order_dow
+              - order_hour_of_day
+    columns:
+      - name: order_dow
+        description: "Day of week, 0=Sunday .. 6=Saturday."
+        data_tests:
+          - not_null
+      - name: order_hour_of_day
+        description: "Hour of day, 0..23."
+        data_tests:
+          - not_null
+      - name: orders_count
+        description: "Number of orders placed at this dow/hour."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: avg_reorder_rate
+        description: "Average basket reorder rate for the dow/hour slice."
+
+  - name: fct_department_summary
+    description: "Aggregates by department: product count, orders, unique buyers, reorder rate and department ranking. Materialized view."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "reorder_rate >= 0 and reorder_rate <= 1"
+    columns:
+      - name: department_id
+        description: "Natural key of the department; grain of the mart."
+        data_tests:
+          - unique
+          - not_null
+      - name: reorder_rate
+        description: "Share of reordered order lines in the department, 0..1."
+
+  - name: fct_aisle_summary
+    description: "Aggregates by aisles inside departments: product count, orders, unique buyers, reorder rate and ranking within department. Materialized view. In the Instacart dataset each aisle belongs to exactly one department, so aisle_id is the grain; the unique test is the guard for that invariant."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "reorder_rate >= 0 and reorder_rate <= 1"
+    columns:
+      - name: aisle_id
+        description: "Natural key of the aisle; grain of the mart."
+        data_tests:
+          - unique
+          - not_null
+      - name: reorder_rate
+        description: "Share of reordered order lines in the aisle, 0..1."
+
+  - name: fct_user_order_history
+    description: "Chronology of user orders with cumulative totals (orders, items, reordered items, running average basket). Incremental (delete+insert by src_batch_num); correct because all orders of a user live in a single batch."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "cumulative_orders = order_number"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "cumulative_items >= items_count"
+    columns:
+      - name: order_id
+        description: "Natural key of the order; grain of the table."
+        data_tests:
+          - unique
+          - not_null
+      - name: user_id
+        description: "FK to the user; references the current slice of the users dimension."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_users_current')
+                field: user_id
+      - name: src_batch_num
+        description: "Raw batch the order came from; incremental predicate key."
+        data_tests:
+          - not_null
+      - name: cumulative_orders
+        description: "Running count of user orders up to and including this one; equals order_number for a dense dataset."
+      - name: cumulative_items
+        description: "Running sum of basket items up to and including this order."
+
+  - name: fct_cart_position_analysis
+    description: "Analysis of the product position in the cart and its relation to reorders: average/median position, first-position share, reorder rate. Materialized view."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "times_ordered >= 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "first_position_rate >= 0 and first_position_rate <= 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "reorder_rate >= 0 and reorder_rate <= 1"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "avg_cart_position >= 1"
+    columns:
+      - name: product_id
+        description: "Natural key of the product; grain of the mart."
+        data_tests:
+          - unique
+          - not_null
+      - name: times_ordered
+        description: "Total number of order lines containing the product."
+      - name: first_position_rate
+        description: "Share of carts where the product was added first, 0..1."
+      - name: reorder_rate
+        description: "Share of reordered occurrences of the product, 0..1."
+      - name: avg_cart_position
+        description: "Average position of the product in carts."
+
+  - name: fct_product_cooccurrence
+    description: "Product co-occurrence pairs within the same basket (product_id_a < product_id_b) with support counts and ranking. Materialized view, cross-batch; support threshold = var('cooccurrence_min_support')."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - product_id_a
+              - product_id_b
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "product_id_a < product_id_b"
+    columns:
+      - name: product_id_a
+        description: "Lower product id of the pair."
+        data_tests:
+          - not_null
+      - name: product_id_b
+        description: "Higher product id of the pair."
+        data_tests:
+          - not_null
+      - name: co_occurrence_count
+        description: "Number of baskets containing both products (support)."
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+      - name: rank_by_cooccurrence
+        description: "Rank of the pair by support, 1 = most frequent pair."
+
+  - name: fct_user_retention
+    description: "Monthly user retention matrix: cohort month x months since first order with active users, cohort size and retention rate. Materialized view, cross-batch."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - cohort_month
+              - months_since_first
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "retention_rate >= 0 and retention_rate <= 1"
+    columns:
+      - name: cohort_month
+        description: "First day of the month of the user's first order; cohort key."
+        data_tests:
+          - not_null
+      - name: months_since_first
+        description: "Whole months between the cohort month and the order month."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: active_users
+        description: "Distinct users of the cohort active in the month offset."
+        data_tests:
+          - not_null
+      - name: retention_rate
+        description: "active_users / cohort_size, 0..1, rounded to 4 digits."

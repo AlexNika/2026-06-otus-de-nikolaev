@@ -1,0 +1,176 @@
+version: 2
+
+models:
+  - name: stg_orders
+    description: "Semantically cleaned orders with synthetic order_date"
+    columns:
+      - name: order_id
+        description: "Order primary key"
+        data_tests:
+          - unique
+          - not_null
+
+      - name: user_id
+        description: "User identifier"
+        data_tests:
+          - not_null
+
+      - name: order_number
+        description: "Sequence number of order for a user"
+        data_tests:
+          - not_null
+
+      - name: order_dow
+        description: "Day of week, 0..6"
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: [0, 1, 2, 3, 4, 5, 6]
+
+      - name: order_hour_of_day
+        description: "Hour of day, 0..23"
+        data_tests:
+          - not_null
+          - accepted_values:
+              values:
+                - 0
+                - 1
+                - 2
+                - 3
+                - 4
+                - 5
+                - 6
+                - 7
+                - 8
+                - 9
+                - 10
+                - 11
+                - 12
+                - 13
+                - 14
+                - 15
+                - 16
+                - 17
+                - 18
+                - 19
+                - 20
+                - 21
+                - 22
+                - 23
+
+      - name: days_since_prior_order
+        description: "Days since previous order. NULL is expected for the first order of a user"
+
+      - name: eval_set
+        description: "prior or train"
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ['prior', 'train']
+
+      - name: src_batch_num
+        description: "Batch number from raw layer"
+        data_tests:
+          - not_null
+
+      - name: order_date
+        description: "Synthetic order date calculated from anchor date and days_since_prior_order"
+        data_tests:
+          - not_null
+
+  - name: stg_order_products
+    description: "Semantically cleaned order products"
+    columns:
+      - name: order_product_sk
+        description: "Surrogate key: order_id:product_id"
+        data_tests:
+          - unique
+          - not_null
+
+      - name: order_id
+        description: "FK to stg_orders"
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_orders')
+              field: order_id
+
+      - name: product_id
+        description: "FK to stg_products"
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_products')
+              field: product_id
+
+      - name: add_to_cart_order
+        description: "Sequence of adding product to cart"
+        data_tests:
+          - not_null
+
+      - name: reordered
+        description: "Boolean flag: true if product was reordered"
+        data_tests:
+          - not_null
+
+      - name: src_source
+        description: "Origin of row: prior or train"
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ['prior', 'train']
+
+      - name: src_batch_num
+        description: "Batch number from raw layer"
+        data_tests:
+          - not_null
+
+  - name: stg_products
+    description: "Semantically cleaned products"
+    columns:
+      - name: product_id
+        data_tests:
+          - unique
+          - not_null
+
+      - name: product_name
+        data_tests:
+          - not_null
+
+      - name: aisle_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_aisles')
+              field: aisle_id
+
+      - name: department_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_departments')
+              field: department_id
+
+  - name: stg_aisles
+    description: "Semantically cleaned aisles"
+    columns:
+      - name: aisle_id
+        data_tests:
+          - unique
+          - not_null
+
+      - name: aisle
+        data_tests:
+          - not_null
+
+  - name: stg_departments
+    description: "Semantically cleaned departments"
+    columns:
+      - name: department_id
+        data_tests:
+          - unique
+          - not_null
+
+      - name: department
+        data_tests:
+          - not_null
