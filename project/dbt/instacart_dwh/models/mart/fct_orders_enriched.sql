@@ -7,9 +7,29 @@
     post_hook=[
         "{{ ensure_index('idx_fct_orders_enriched_user_id', this, 'user_id') }}",
         "{{ ensure_index('idx_fct_orders_enriched_order_date', this, 'order_date') }}",
-        "{{ ensure_index('idx_fct_orders_enriched_order_id', this, 'order_id') }}"
+        "{{ ensure_index('idx_fct_orders_enriched_order_id', this, 'order_id') }}",
+        "ANALYZE {{ this }}"
     ]
 ) }}
+
+-- Предагрегация позиций по order_id ДО join с заказами: в incremental-режиме
+-- батч-фильтр стоит в WHERE агрегации (idx_fct_order_items_batch_num), а join
+-- идёт 1:1 по order_id между двумя батч-ограниченными наборами. Прежний
+-- предикат op.src_batch_num в ON не использовал batch-индекс (план шёл по
+-- idx_fct_order_items_order_id + Filter) и искажал оценку строк в 10 раз
+-- из-за предположения независимости order_id и src_batch_num (ревью 13.12).
+WITH items_agg AS (
+    SELECT
+        order_id,
+        COUNT(*)                                   AS items_count,
+        SUM(CASE WHEN reordered THEN 1 ELSE 0 END) AS reordered_items_count,
+        COUNT(DISTINCT product_id)                 AS distinct_products_count
+    FROM {{ ref('fct_order_items') }}
+    {% if is_incremental() %}
+    WHERE src_batch_num = {{ var('batch_num', -1) | int }}
+    {% endif %}
+    GROUP BY order_id
+)
 
 SELECT o.order_id,
        o.user_id,
@@ -20,22 +40,16 @@ SELECT o.order_id,
        o.order_number,
        o.src_source,
        o.src_batch_num,
-       COUNT(op.product_id)                          AS items_count,
-       SUM(CASE WHEN op.reordered THEN 1 ELSE 0 END) AS reordered_items_count,
+       COALESCE(a.items_count, 0)             AS items_count,
+       COALESCE(a.reordered_items_count, 0)   AS reordered_items_count,
        ROUND(
-               AVG(CASE WHEN op.reordered THEN 1 ELSE 0 END),
-               4
-       )                                             AS reorder_rate,
-       COUNT(DISTINCT op.product_id)                 AS distinct_products_count
+           a.reordered_items_count::numeric / NULLIF(a.items_count, 0),
+           4
+       )                                      AS reorder_rate,
+       COALESCE(a.distinct_products_count, 0) AS distinct_products_count
 FROM {{ ref('fct_orders') }} o
-         LEFT JOIN {{ ref('fct_order_items') }} op
-              ON o.order_id = op.order_id
+         LEFT JOIN items_agg a
+              ON o.order_id = a.order_id
 {% if is_incremental() %}
-             -- батч-предикат в ON (не в WHERE): сохраняем семантику LEFT JOIN
-             -- и даём планировщику использовать idx_fct_order_items_batch_num
-             AND op.src_batch_num = {{ var('batch_num', -1) | int }}
 WHERE o.src_batch_num = {{ var('batch_num', -1) | int }}
 {% endif %}
-GROUP BY o.order_id, o.user_id, o.order_date, o.order_dow,
-         o.order_hour_of_day, o.days_since_prior_order,
-         o.order_number, o.src_source, o.src_batch_num

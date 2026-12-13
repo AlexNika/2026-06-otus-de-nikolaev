@@ -6,7 +6,8 @@
     post_hook=[
         "{{ ensure_index('idx_dim_users_user_id', this, 'user_id') }}",
         "{{ ensure_index('idx_dim_users_current_flag', this, 'current_flag') }}",
-        "{{ ensure_index('idx_dim_users_user_current', this, 'user_id, current_flag') }}"
+        "{{ ensure_index('idx_dim_users_user_current', this, 'user_id, current_flag') }}",
+        "ANALYZE {{ this }}"
     ]
 ) }}
 

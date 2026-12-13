@@ -65,6 +65,25 @@ INSERT INTO raw.order_products (order_id, product_id, add_to_cart_order, reorder
     (2004, 2, 1, 1, 'train', 0, 'fixture'),
     (2004, 4, 2, 1, 'train', 0, 'fixture');
 
+-- Пользователь 90 (батч 0): 2 заказа, низкий reorder rate — сегмент Regular
+-- при smoke-порогах segment_regular_min_orders=2 (покрытие всех 4 сегментов).
+INSERT INTO raw.orders (order_id, user_id, eval_set, order_number, order_dow, order_hour_of_day, days_since_prior_order, _batch_num, _file_name) VALUES
+    (5001, 90, 'prior', 1, 2, 10, NULL, 0, 'fixture'),
+    (5002, 90, 'train', 2, 4, 13, 9,   0, 'fixture');
+
+INSERT INTO raw.order_products (order_id, product_id, add_to_cart_order, reordered, _source, _batch_num, _file_name) VALUES
+    (5001, 3, 1, 0, 'prior', 0, 'fixture'),
+    (5001, 6, 2, 0, 'prior', 0, 'fixture'),
+    (5002, 4, 1, 0, 'train', 0, 'fixture'),
+    (5002, 6, 2, 1, 'train', 0, 'fixture');
+
+-- Журнал загрузок: чистим перед вставкой (идемпотентность повторных прогонов)
+DELETE FROM raw.load_log;
+INSERT INTO raw.load_log (batch_num, operation, status, orders_loaded, order_products_loaded, deleted_orders, deleted_order_products, duration_seconds, started_at, finished_at)
+VALUES
+    (NULL, 'load_reference', 'success', 0, 0, 0, 0, 0.1, now(), now()),
+    (0, 'load_batch', 'success', 10, 22, 0, 0, 0.1, now(), now());
+
 \if :load_batch1
 -- Батч 1: пользователи 31 (3 заказа) и 61 (1 заказ — NULL avg_days_between_orders)
 INSERT INTO raw.orders (order_id, user_id, eval_set, order_number, order_dow, order_hour_of_day, days_since_prior_order, _batch_num, _file_name) VALUES
@@ -83,11 +102,8 @@ INSERT INTO raw.order_products (order_id, product_id, add_to_cart_order, reorder
     (3003, 4, 3, 0, 'train', 1, 'fixture'),
     (4001, 3, 1, 0, 'prior', 1, 'fixture'),
     (4001, 5, 2, 0, 'prior', 1, 'fixture');
-\endif
 
--- Журнал загрузок (для контрактов DAG-ов при smoke-прогоне через Airflow)
 INSERT INTO raw.load_log (batch_num, operation, status, orders_loaded, order_products_loaded, deleted_orders, deleted_order_products, duration_seconds, started_at, finished_at)
 VALUES
-    (NULL, 'load_reference', 'success', 0, 0, 0, 0, 0.1, now(), now()),
-    (0, 'load_batch', 'success', 8, 18, 0, 0, 0.1, now(), now()),
     (1, 'load_batch', 'success', 4, 9, 0, 0, 0.1, now(), now());
+\endif

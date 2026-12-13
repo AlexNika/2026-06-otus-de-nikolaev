@@ -96,7 +96,7 @@ dbt test --select tag:mart
 
 ### Факты (incremental-таблицы, delete+insert по `src_batch_num`)
 
-В `fct_orders_enriched` и `fct_user_order_history` батч-предикат в incremental-режиме применяется и к `fct_orders` (`WHERE`), и к присоединяемым позициям (`ON` левого join по `op.src_batch_num`): семантика `LEFT JOIN` сохраняется, а планировщик может использовать индекс `idx_fct_order_items_batch_num` вместо перебора всех позиций.
+В `fct_orders_enriched` и `fct_user_order_history` метрики корзины предагрегируются по `order_id` из батч-среза `fct_order_items` (батч-фильтр в `WHERE` агрегации использует `idx_fct_order_items_batch_num`), затем join 1:1 к заказам батча. Прежний предикат `op.src_batch_num` в `ON` левого join batch-индекс не использовал (план шёл по `idx_fct_order_items_order_id` + Filter) и искажал оценку строк в ~10 раз из-за предположения независимости колонок; EXPLAIN ANALYZE батча 0: старая форма 1970 ms, предагрегация 1335 ms (ревью 13.12).
 
 **fct_orders_enriched** — заказы с метриками корзины. Зерно: заказ.
 `order_id`, `user_id`, `order_date/dow/hour_of_day`, `order_number`, `days_since_prior_order`, `src_source`, `src_batch_num` + `items_count` (позиций в корзине), `reordered_items_count`, `reorder_rate` (доля повторных покупок в корзине, 0..1), `distinct_products_count`.
@@ -110,7 +110,19 @@ dbt test --select tag:mart
 Все колонки заказа + `items_count`, `reordered_items_count`, `cumulative_orders` (порядковый номер заказа пользователя = `order_number`), `cumulative_items`, `cumulative_reordered_items`, `running_avg_items_per_order` (скользящий средний размер корзины).
 Как пользоваться: RFM-подобный анализ, «путь пользователя» (рост корзины со временем), когортные графики среднего чека. Корректна при побатчевой загрузке, т.к. вся история пользователя попадает в один батч.
 
+**fct_user_segments** — RFM-подобная сегментация клиентов без стоимостных метрик. Зерно: `user_id` (206 тыс. строк). **Incremental** (delete+insert по `src_batch_num`): все заказы и позиции пользователя лежат в одном батче (инвариант `user_id % 30`), кросс-пользовательских метрик нет — полный пересчёт 33.8M строк на каждом батче не нужен (~15 с/батч вместо ~7 мин у materialized_view, ревью 13.12).
+Метрики: `recency_days` (от `MAX(order_date)` витрины заказов до последнего заказа пользователя; при согласованных vars равен якорной дате, рассинхрон `order_anchor_date` не даёт отрицательных значений), `total_orders` (Frequency), `total_items` / `avg_basket_size` (Volume), `avg_days_between_orders` (среднее `days_since_prior_order` по заказам 2+; NULL для пользователей с одним заказом), `user_reorder_rate` (пожизненная доля повторных покупок), `favorite_department_id`/`favorite_department` (департамент с наибольшим числом купленных позиций, `DISTINCT ON` вместо WindowAgg), `user_segment`.
+Сегменты (пороги — `vars segment_*` в `dbt_project.yml`, калиброваны по распределению датасета):
+- `Champions` — `total_orders >= 30` и `user_reorder_rate >= 0.6`;
+- `Loyal` — `total_orders >= 10` и `user_reorder_rate >= 0.4`;
+- `Regular` — `total_orders >= 4`;
+- `Occasional / At Risk` — остальные.
+Особенность датасета: последний заказ каждого пользователя приходится на якорную дату, поэтому `recency_days = 0` у всех (аналогично retention ~ 1.0) — сегментация опирается на Frequency и лояльность, а не на Recency.
+Как пользоваться: распределение клиентов по сегментам, сравнение сегментов по размеру корзины и reorder rate, фильтр по любимому департаменту; join к `dim_users_current` по `user_id`.
+
 ### Материализованные представления (пересчитываются каждый прогон)
+
+Тяжёлые кросс-батчевые MV (сканы 33.8M строк: cooccurrence, popularity, cart_position, aisle/department/reorder summary) помечены тегом `mv_heavy` и исключены из per-batch селектора marts-DAG (`DBT_MARTS_RUN_SELECTOR='tag:mart --exclude tag:mv_heavy'`): их REFRESH выполняется nightly/full-refresh прогоном (`DBT_MARTS_FULL_REFRESH_SELECTOR='tag:mart'`). Лёгкие MV (сканы 3.3M: hourly, retention, daily KPI) обновляются на каждом батче. Финальный прогон после загрузки всех батчей — обязательно с `full_refresh=true`.
 
 **fct_reorder_summary** — реордеры по товарам. Зерно: товар.
 `total_orders_with_product`, `reorder_count`, `reorder_rate`, `rank_by_reorder_rate`, `rank_by_total_orders` + имена товара/полки/департамента.
@@ -118,10 +130,12 @@ dbt test --select tag:mart
 
 **fct_product_popularity** — популярность товаров. Зерно: товар.
 `times_ordered` (сколько раз товар попадал в корзины), `unique_buyers`, `avg_cart_position` (средняя позиция добавления в корзину, округл. 2), `share_of_orders` (доля всех заказов с товаром, 0..1), `popularity_rank` + `aisle_id`/`department_id` и имена полки/департамента (удобные связи и фильтры в DataLens).
+Оптимальность (ревью 13.12): двухэтапная агрегация `(product_id, user_id) -> product_id` по enriched вместо `COUNT(DISTINCT)` с сортировкой 33.8M строк шириной 83 байта; имена присоединяются после агрегации (49k строк). EXPLAIN cost 6.69M → ~2.6M.
 Как пользоваться: рейтинг продаж, охват аудитории товаром; `share_of_orders` — для диаграмм вклада.
 
 **fct_cart_position_analysis** — позиции товаров в корзине. Зерно: товар.
 `times_ordered`, `unique_buyers`, `avg_cart_position`, `median_cart_position`, `first_position_count/rate` (доля корзин, где товар добавили первым), `reorder_rate` + `aisle_id`/`department_id` и имена полки/департамента.
+Оптимальность: агрегация и `PERCENTILE_CONT` по целочисленному `product_id` (узкий Sort), имена и `unique_buyers` — после агрегации.
 Как пользоваться: проверка гипотез «товары первой необходимости добавляют в корзину первыми»; связь позиции и реордера.
 
 **fct_hourly_order_patterns** — суточная/недельная активность. Зерно: (день недели, час) — 168 строк.
@@ -130,11 +144,12 @@ dbt test --select tag:mart
 
 **fct_department_summary** — итоги по департаментам (21 строка): `products_count`, `times_ordered`, `unique_buyers`, `reorder_rate`, `rank_by_orders`. Верхнеуровневая структура продаж.
 
-**fct_aisle_summary** — итоги по полкам внутри департаментов (134 строки): те же метрики + `department_id`/`department_name` (берутся из `dds.dim_products`, без лишнего join) и `rank_by_orders_in_dept` (ранг полки в департаменте). Детализация department-витрины.
+**fct_aisle_summary** — итоги по полкам внутри департаментов (134 строки): те же метрики + `department_id`/`department_name` (полка принадлежит ровно одному департаменту; имена — после агрегации по целочисленным ключам напрямую из enriched, без join до GROUP BY) и `rank_by_orders_in_dept` (ранг полки в департаменте). Детализация department-витрины.
 
 **fct_product_cooccurrence** — пары товаров, которые покупают вместе, с метриками Association Rules. Зерно: неупорядоченная пара (`product_id_a < product_id_b`), порог поддержки — `var('cooccurrence_min_support')` (по умолчанию 50 совместных заказов), ~600 тыс. пар.
-Колонки: id/имена/полки/департаменты обоих товаров, `co_occurrence_count`, `support` (доля корзин с парой, 0..1), `confidence_a_to_b` / `confidence_b_to_a` (условные вероятности «в корзине с A есть B» и наоборот, 0..1), `lift` (`support / (support_a * support_b)`; > 1 — товары встречаются вместе чаще, чем при независимости), `rank_by_cooccurrence`.
-Как пользоваться: market-basket analysis — «с этим товаром покупают» (фильтр по `product_id_a`/`product_id_b` или департаменту), рекомендации и планирование выкладки. Сортировка по `co_occurrence_count` даёт популярные пары (бананы), сортировка по `lift` — реальные связки товаров. Пересчёт на полном датасете (33.8M позиций, ~600 тыс. пар после фильтра) — ~28 мин при 4 потоках dbt: self-join порождает ~150 млн промежуточных пар, поэтому REFRESH планируется на ночной прогон (таймаут mart-этапа 2 ч это покрывает).
+Колонки: id/имена/полки/департаменты обоих товаров, `co_occurrence_count`, `support` (доля корзин с парой, 0..1), `confidence_a_to_b` / `confidence_b_to_a` (условные вероятности «в корзине с A есть B» и наоборот, 0..1, 6 знаков), `lift` (`support / (support_a * support_b)`; > 1 — товары встречаются вместе чаще, чем при независимости), `rank_by_cooccurrence` (tie-breaker по id пары).
+Как пользоваться: market-basket analysis — «с этим товаром покупают» (фильтр по `product_id_a`/`product_id_b` или департаменту), рекомендации и планирование выкладки. Сортировка по `co_occurrence_count` даёт популярные пары (бананы), сортировка по `lift` — реальные связки товаров.
+Производительность (замеры EXPLAIN на полных данных, ревью 13.12): self-join порождает **~249 млн** промежуточных пар; HashAggregate при `work_mem=64MB` планирует 128 партиций и льёт их во временные файлы. Pre-hook `SET LOCAL work_mem='256MB'` (только транзакция этой модели) снижает партиции до 32; замер REFRESH после рычагов: **16 мин 05 с** против 28 мин 18 с до них (threads=2, gather=2, spill 8.2 GB за прогон). DSM-сегменты parallel-агрегации должны помещаться в `shm_size` контейнера (4gb в compose): при 512MB ловили `ENOSPC resize DSM`. Тег `mv_heavy` выносит модель из per-batch прогона marts-DAG. Префильтр редких товаров квадратичного выигрыша НЕ даёт: 45.2% товаров с cnt<50 дают лишь 1.27% позиций и ~2.5% пар.
 
 **fct_user_retention** — матрица удержания пользователей по месяцам. Зерно: (когорта, смещение в месяцах).
 `cohort_month` (месяц первого заказа), `months_since_first`, `active_users`, `orders_count`, `cohort_size`, `retention_rate` (active/cohort, 0..1).
@@ -142,18 +157,10 @@ dbt test --select tag:mart
 
 **fct_daily_orders_kpi** — дневные KPI для Executive Overview. Зерно: `order_date` (366 дней на полном датасете).
 Календарные атрибуты `year`, `month`, `week_start` (понедельник недели), `dow`, `is_weekend` берутся из `dds.dim_date` по `order_date` — консистентны с синтетической осью времени (в отличие от `fct_hourly_order_patterns`, где используется сырой `order_dow`).
-Метрики: `orders_count`, `active_users`, `new_users` (первый заказ пользователя пришёлся на этот день, по `dim_users_current.first_order_date`), `returning_users` (= `active_users - new_users`), `total_items`, `avg_basket_size`, `avg_reorder_rate`.
+Метрики: `orders_count`, `active_users`, `new_users` (заказы с `order_number = 1` — плотная нумерация guarded тестом; отдельный JOIN к `dim_users_current` не нужен), `returning_users` (= `active_users - new_users`), `total_items`, `total_reordered_items`, `avg_basket_size`, `avg_reorder_rate`.
+`avg_reorder_rate` — НЕвзвешенное среднее долей корзин дня; для взвешенной доли и агрегации по неделям/месяцам в BI используйте `total_reordered_items / total_items` (усреднять `avg_*` по дням некорректно — разное число заказов по дням).
+**Артефакт якорной даты**: последний день (`order_anchor_date`, 2026-01-15) содержит ~40x заказов против соседних (209 701 против ~4 800) и 100% базы активных пользователей — ожидаемый пик на графиках Executive Overview, не аномалия данных.
 Как пользоваться: KPI-карточки и динамика заказов/корзины по дням и неделям в DataLens; фильтры «будни vs выходные» (`is_weekend`), агрегация по `week_start`/`month`.
-
-**fct_user_segments** — RFM-подобная сегментация клиентов без стоимостных метрик. Зерно: `user_id` (206 тыс. строк).
-Метрики: `recency_days` (от `var('order_anchor_date')` до последнего заказа), `total_orders` (Frequency), `total_items` / `avg_basket_size` (Volume), `avg_days_between_orders` (среднее `days_since_prior_order` по заказам 2+; NULL для пользователей с одним заказом), `user_reorder_rate` (пожизненная доля повторных покупок), `favorite_department_id`/`favorite_department` (департамент с наибольшим числом купленных позиций), `user_segment`.
-Сегменты (пороги — `vars segment_*` в `dbt_project.yml`, калиброваны по распределению датасета):
-- `Champions` — `total_orders >= 30` и `user_reorder_rate >= 0.6`;
-- `Loyal` — `total_orders >= 10` и `user_reorder_rate >= 0.4`;
-- `Regular` — `total_orders >= 4`;
-- `Occasional / At Risk` — остальные.
-Особенность датасета: последний заказ каждого пользователя приходится на якорную дату, поэтому `recency_days = 0` у всех (аналогично retention ~ 1.0) — сегментация опирается на Frequency и лояльность, а не на Recency.
-Как пользоваться: распределение клиентов по сегментам, сравнение сегментов по размеру корзины и reorder rate, фильтр по любимому департаменту; join к `dim_users_current` по `user_id`.
 
 ### Сингулярные тесты (`tests/mart/`)
 

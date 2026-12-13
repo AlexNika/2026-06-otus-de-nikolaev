@@ -2,7 +2,9 @@
 {{ config(
     materialized='materialized_view',
     on_configuration_change='apply',
-    indexes=[{'columns': ['product_id_a', 'product_id_b'], 'unique': True}]
+    tags=['mart', 'mv_heavy'],
+    indexes=[{'columns': ['product_id_a', 'product_id_b'], 'unique': True}],
+    pre_hook=["SET LOCAL work_mem = '256MB'"]
 ) }}
 
 -- Пары товаров в одной корзине + метрики Association Rules:
@@ -14,6 +16,19 @@
 -- baskets_with_product считается как COUNT(*): в fct_order_items уникален
 -- order_product_sk = '<order_id>:<product_id>', т.е. товар встречается
 -- в заказе не более одного раза (инвариант guarded unique-тестом).
+--
+-- Производительность (ревью 13.12, замеры EXPLAIN на полных данных):
+-- self-join порождает ~249 млн промежуточных пар; HashAggregate планирует
+-- 128 партиций и при work_mem=64MB массивно льёт их во временные файлы.
+-- SET LOCAL work_mem='256MB' в pre-hook действует только в транзакции этой
+-- модели (хуки и CREATE MV идут в одной транзакции dbt-postgres): партиции
+-- 128 -> 32, spill резко меньше. 256MB, а не 512MB: DSM-сегменты parallel
+-- agg = work_mem × (лидер + воркеры) × число узлов должны помещаться в
+-- shm_size контейнера (4gb); при 512MB ловили ENOSPC resize DSM.
+-- Запускать при 1-2 потоках dbt. Тег mv_heavy выносит модель из
+-- per-batch прогона marts-DAG (REFRESH только в nightly/full-refresh).
+-- Префильтр редких товаров (< min_support) НЕ даёт квадратичного выигрыша:
+-- 45% товаров дают лишь ~1.3% позиций и ~2.5% пар (см. notes.md#N16).
 WITH baskets AS (
     SELECT COUNT(*) AS baskets_total
     FROM {{ ref('fct_orders') }}
@@ -66,10 +81,12 @@ SELECT
     )                              AS confidence_b_to_a,
     ROUND(
         pr.co_occurrence_count::numeric * b.baskets_total
-        / NULLIF(ba.baskets_with_product * bb.baskets_with_product, 0),
+        / NULLIF(ba.baskets_with_product::numeric * bb.baskets_with_product, 0),
         4
     )                              AS lift,
-    ROW_NUMBER() OVER (ORDER BY pr.co_occurrence_count DESC) AS rank_by_cooccurrence
+    ROW_NUMBER() OVER (
+        ORDER BY pr.co_occurrence_count DESC, pr.product_id_a, pr.product_id_b
+    )                              AS rank_by_cooccurrence
 FROM pairs pr
 JOIN {{ ref('dim_products') }} pa
     ON pr.product_id_a = pa.product_id

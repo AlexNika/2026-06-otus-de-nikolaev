@@ -6,11 +6,27 @@
     on_schema_change='sync_all_columns',
     post_hook=[
         "{{ ensure_index('idx_fct_user_order_history_user_id', this, 'user_id') }}",
-        "{{ ensure_index('idx_fct_user_order_history_order_id', this, 'order_id') }}"
+        "{{ ensure_index('idx_fct_user_order_history_order_id', this, 'order_id') }}",
+        "ANALYZE {{ this }}"
     ]
 ) }}
 
-WITH order_agg AS (
+-- Предагрегация позиций по order_id до join с заказами (см. комментарий
+-- в fct_orders_enriched): батч-фильтр в WHERE агрегации использует
+-- idx_fct_order_items_batch_num, join 1:1 без искажения кардинальностей.
+WITH items_agg AS (
+    SELECT
+        order_id,
+        COUNT(*)                                   AS items_count,
+        SUM(CASE WHEN reordered THEN 1 ELSE 0 END) AS reordered_items_count
+    FROM {{ ref('fct_order_items') }}
+    {% if is_incremental() %}
+    WHERE src_batch_num = {{ var('batch_num', -1) | int }}
+    {% endif %}
+    GROUP BY order_id
+),
+
+order_agg AS (
     SELECT
         o.order_id,
         o.user_id,
@@ -20,21 +36,14 @@ WITH order_agg AS (
         o.order_hour_of_day,
         o.days_since_prior_order,
         o.src_batch_num,
-        COUNT(op.order_product_sk)                    AS items_count,
-        SUM(CASE WHEN op.reordered THEN 1 ELSE 0 END) AS reordered_items_count
+        COALESCE(a.items_count, 0)           AS items_count,
+        COALESCE(a.reordered_items_count, 0) AS reordered_items_count
     FROM {{ ref('fct_orders') }} o
-            LEFT JOIN {{ ref('fct_order_items') }} op
-                ON op.order_id = o.order_id
+            LEFT JOIN items_agg a
+                ON a.order_id = o.order_id
     {% if is_incremental() %}
-               -- батч-предикат в ON (не в WHERE): сохраняем семантику LEFT JOIN
-               -- и даём планировщику использовать idx_fct_order_items_batch_num
-               AND op.src_batch_num = {{ var('batch_num', -1) | int }}
     WHERE o.src_batch_num = {{ var('batch_num', -1) | int }}
     {% endif %}
-    GROUP BY
-        o.order_id, o.user_id, o.order_number, o.order_date,
-        o.order_dow, o.order_hour_of_day, o.days_since_prior_order,
-        o.src_batch_num
 )
 
 SELECT

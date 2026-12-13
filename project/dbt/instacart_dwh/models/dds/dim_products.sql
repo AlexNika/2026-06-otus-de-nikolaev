@@ -3,7 +3,8 @@
     post_hook=[
         "{{ ensure_index('idx_dim_products_product_id', this, 'product_id') }}",
         "{{ ensure_index('idx_dim_products_aisle_id', this, 'aisle_id') }}",
-        "{{ ensure_index('idx_dim_products_department_id', this, 'department_id') }}"
+        "{{ ensure_index('idx_dim_products_department_id', this, 'department_id') }}",
+        "ANALYZE {{ this }}"
     ]
 ) }}
 

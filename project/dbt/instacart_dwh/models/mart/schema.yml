@@ -109,7 +109,7 @@ models:
         description: "Full English name of the day of week."
 
   - name: fct_orders_enriched
-    description: "Order fact with basket metrics: items count, reordered items, reorder rate, distinct products. Incremental (delete+insert by src_batch_num)."
+    description: "Order fact with basket metrics: items count, reordered items, reorder rate, distinct products. Incremental (delete+insert by src_batch_num); basket metrics are pre-aggregated per order_id from the batch slice of fct_order_items (batch index) before a 1:1 join to orders."
     data_tests:
       - dbt_utils.expression_is_true:
           arguments:
@@ -430,12 +430,20 @@ models:
           - not_null
       - name: aisle_id_a
         description: "Aisle of product A; convenient for BI joins and filters."
+        data_tests:
+          - not_null
       - name: department_id_a
         description: "Department of product A; convenient for BI joins and filters."
+        data_tests:
+          - not_null
       - name: aisle_id_b
         description: "Aisle of product B; convenient for BI joins and filters."
+        data_tests:
+          - not_null
       - name: department_id_b
         description: "Department of product B; convenient for BI joins and filters."
+        data_tests:
+          - not_null
       - name: co_occurrence_count
         description: "Number of baskets containing both products (support count)."
         data_tests:
@@ -459,7 +467,7 @@ models:
         data_tests:
           - not_null
       - name: rank_by_cooccurrence
-        description: "Rank of the pair by support count, 1 = most frequent pair."
+        description: "Rank of the pair by support count (ties broken by product_id_a, product_id_b), 1 = most frequent pair."
 
   - name: fct_user_retention
     description: "Monthly user retention matrix: cohort month x months since first order with active users, cohort size and retention rate. Materialized view, cross-batch."
@@ -492,7 +500,7 @@ models:
         description: "active_users / cohort_size, 0..1, rounded to 4 digits."
 
   - name: fct_daily_orders_kpi
-    description: "Daily executive KPIs: orders, active/new/returning users, items, basket size and reorder rate. Calendar attributes come from dds.dim_date by order_date (consistent with the synthetic date axis, unlike the raw order_dow in fct_hourly_order_patterns). Materialized view, cross-batch."
+    description: "Daily executive KPIs: orders, active/new/returning users, items, reordered items, basket size and reorder rate. Calendar attributes come from dds.dim_date by order_date (consistent with the synthetic date axis, unlike the raw order_dow in fct_hourly_order_patterns). Materialized view, cross-batch. Anchor-date artifact: the last day (order_anchor_date) holds ~40x the orders of neighbouring days and 100% of the user base (every user's last order is anchored there) - an expected peak on Executive Overview charts. avg_reorder_rate is the unweighted mean of basket rates; use total_reordered_items / total_items for weighted rates and week/month aggregation in BI."
     data_tests:
       - dbt_utils.expression_is_true:
           arguments:
@@ -552,7 +560,7 @@ models:
         data_tests:
           - not_null
       - name: new_users
-        description: "Users whose first order ever (dim_users_current.first_order_date) falls on this day."
+        description: "Users whose first order ever falls on this day (orders with order_number = 1; dense numbering guarded by assert_dense_order_number_per_user)."
         data_tests:
           - not_null
       - name: returning_users
@@ -563,6 +571,10 @@ models:
         description: "Total basket items across the day's orders."
         data_tests:
           - not_null
+      - name: total_reordered_items
+        description: "Total reordered items across the day's orders; numerator for weighted reorder rate and week/month aggregation in BI."
+        data_tests:
+          - not_null
       - name: avg_basket_size
         description: "Average items per order on the day, rounded to 2 digits."
         data_tests:
@@ -571,10 +583,12 @@ models:
               arguments:
                 min_value: 1
       - name: avg_reorder_rate
-        description: "Average basket reorder rate on the day, 0..1, rounded to 4 digits."
+        description: "Unweighted average basket reorder rate on the day, 0..1, rounded to 4 digits."
+        data_tests:
+          - not_null
 
   - name: fct_user_segments
-    description: "RFM-like behavioral segmentation without monetary metrics: recency/frequency/volume, reorder rate, favorite department and segment label. Materialized view, cross-batch. Dataset artifact: all last orders fall on var('order_anchor_date'), so recency_days = 0 for everyone; segments are driven by total_orders and user_reorder_rate (thresholds: vars segment_*)."
+    description: "RFM-like behavioral segmentation without monetary metrics: recency/frequency/volume, reorder rate, favorite department and segment label. Incremental (delete+insert by src_batch_num): all orders and items of a user live in one batch (user_id % 30 invariant), no cross-user metrics - a full 33.8M-row recompute per batch is unnecessary. Dataset artifact: all last orders fall on var('order_anchor_date'), so recency_days = 0 for everyone; segments are driven by total_orders and user_reorder_rate (thresholds: vars segment_*)."
     data_tests:
       - dbt_utils.expression_is_true:
           arguments:
@@ -599,7 +613,7 @@ models:
                 to: ref('dim_users_current')
                 field: user_id
       - name: recency_days
-        description: "Days between the last order and var('order_anchor_date'); 0 for all users on the full dataset (anchor-date artifact)."
+        description: "Days between the user's last order and MAX(order_date) of fct_orders_enriched (equals order_anchor_date when vars are consistent); 0 for all users on the full dataset (anchor-date artifact)."
         data_tests:
           - not_null
       - name: first_order_date
@@ -635,6 +649,10 @@ models:
         description: "Department with the most items purchased by the user (ties: smaller department_id)."
         data_tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_departments')
+                field: department_id
       - name: favorite_department
         description: "Name of the favorite department."
         data_tests:

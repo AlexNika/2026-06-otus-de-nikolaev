@@ -6,7 +6,8 @@
     post_hook=[
         "{{ ensure_index('idx_fct_orders_user_id', this, 'user_id') }}",
         "{{ ensure_index('idx_fct_orders_order_date', this, 'order_date') }}",
-        "{{ ensure_index('idx_fct_orders_batch_num', this, 'src_batch_num') }}"
+        "{{ ensure_index('idx_fct_orders_batch_num', this, 'src_batch_num') }}",
+        "ANALYZE {{ this }}"
     ]
 ) }}
 
