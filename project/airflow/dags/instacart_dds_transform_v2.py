@@ -24,14 +24,16 @@ instacart_dds_transform_v2:
 4. Проверяет, что в staging есть данные по этому батчу.
 5. Запускает (фактические селекторы из env, по умолчанию):
      dbt run  --select staging dds --vars '{"batch_num": N, "dim_date_padding_days": M}'
-     dbt test --select dds         --vars '{"batch_num": N, "dim_date_padding_days": M}'
+     dbt test --select dds --exclude tag:mart --vars '{"batch_num": N, "dim_date_padding_days": M}'
    Staging-вьюхи пересоздаются на каждом прогоне (дешёвые), DDS-модели —
-   incremental; тяжёлые staging/source-тесты по ~33M строк не дублируем.
+   incremental; тяжёлые staging/source-тесты по ~33M строк не дублируем,
+   а `--exclude tag:mart` отсекает кросс-слойные mart-тесты (ссылающиеся на
+   dds и mart одновременно, иначе на чистой БД тест упадёт до сборки mart).
 6. Пишет результат в control.dbt_runs.
 
 Переменные окружения:
 DBT_DDS_RUN_SELECTOR='staging dds'
-DBT_DDS_TEST_SELECTOR='dds'
+DBT_DDS_TEST_SELECTOR='dds --exclude tag:mart'
 DDS_UPSTREAM_DAG_IDS='instacart_transform,instacart_transform_v2'   # без дефолта!
 DIM_DATE_PADDING_DAYS=365
 DBT_THREADS=<N>   # >0 → добавить `--threads N` к dbt run/test;
@@ -98,7 +100,10 @@ logger = logging.getLogger(__name__)
 DBT_DDS_RUN_SELECTOR = os.getenv('DBT_DDS_RUN_SELECTOR', 'staging dds')
 
 # Что тестируем: только DDS-модели и DDS-тесты.
-DBT_DDS_TEST_SELECTOR = os.getenv('DBT_DDS_TEST_SELECTOR', 'dds')
+# `--exclude tag:mart` обязателен для чистой БД: сингулярные тесты слоя mart
+# (например assert_fct_orders_enriched_matches_dds) ссылаются на dds-таблицы
+# и иначе подтягиваются селектором `dds` до первого прогона mart-DAG.
+DBT_DDS_TEST_SELECTOR = os.getenv('DBT_DDS_TEST_SELECTOR', 'dds --exclude tag:mart')
 
 # Единственный источник — project/.env (DDS_UPSTREAM_DAG_IDS).
 # Дефолта в коде НЕТ намеренно: переименование upstream-DAG не должно
