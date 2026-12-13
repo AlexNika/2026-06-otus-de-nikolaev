@@ -64,7 +64,7 @@ Each batch is independent and idempotent. Airflow DAGs can trigger loading of
 specific batches via execution_date mapping or manual trigger parameters.
 
 AUTHOR: Alexander
-PROJECT: DWH + Semantic Layer (Yandex Data Engineering Course)
+PROJECT: OTUS DE-2026-06 Project work (Instacart DWH)
 DATE: October 2026
 """
 

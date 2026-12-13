@@ -288,4 +288,18 @@ cython_debug/
 /airflow/.env.airflow
 /dbt/logs/
 /dbt/.user.yml
+/dbt/instacart_dwh/dbt_packages/
+/dbt/instacart_dwh/target/
 /data/batches/
+/data/raw/*.csv
+/.venv/
+
+# AI agent / local assistant files (do not push to GitHub)
+/.zcode/
+/AGENTS.md
+/TODO.md
+/notes.md
+.claude/
+.cursor/
+.windsurf/
+/data/raw/
