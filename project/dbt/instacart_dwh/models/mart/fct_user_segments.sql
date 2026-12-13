@@ -16,6 +16,9 @@
 -- тест assert_one_batch_per_user), кросс-пользовательских метрик нет —
 -- пересчитывать все 33.8M строк на каждом батче не нужно (ревью 13.12:
 -- materialized_view стоил ~7 мин на прогон, incremental ~15 с/батч).
+-- src_batch_num сохраняется в витрине (lineage батча, как у прочих фактов);
+-- батч-сканы enriched опираются на idx_fct_orders_enriched_batch_num и
+-- idx_fct_order_items_enriched_batch_num (post_hook обеих моделей).
 --
 -- Особенность датасета: order_date восстановлены от якорной даты, поэтому
 -- последний заказ каждого пользователя приходится на var('order_anchor_date')
@@ -32,6 +35,7 @@ WITH user_orders AS (
         user_id,
         MIN(order_date)                           AS first_order_date,
         MAX(order_date)                           AS last_order_date,
+        MAX(src_batch_num)                        AS src_batch_num,
         COUNT(*)                                  AS total_orders,
         SUM(items_count)                          AS total_items,
         ROUND(AVG(items_count), 2)                AS avg_basket_size,
@@ -64,6 +68,7 @@ favorite_dept AS (
 
 SELECT
     uo.user_id,
+    uo.src_batch_num,
     (SELECT MAX(order_date) FROM {{ ref('fct_orders_enriched') }})
         - uo.last_order_date                      AS recency_days,
     uo.first_order_date,
@@ -86,8 +91,11 @@ SELECT
             THEN 'Regular'
         ELSE 'Occasional / At Risk'
     END                                           AS user_segment
+-- INNER JOIN под not_null-контракт favorite_department*: пустых корзин в
+-- датасете нет (guarded тестами items_count >= 1), каждый пользователь имеет
+-- позиции и валидный департамент; при нарушении инварианта тесты упадут явно.
 FROM user_orders uo
-LEFT JOIN favorite_dept fd
+JOIN favorite_dept fd
     ON uo.user_id = fd.user_id
-LEFT JOIN {{ ref('dim_departments') }} d
+JOIN {{ ref('dim_departments') }} d
     ON fd.department_id = d.department_id

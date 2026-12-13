@@ -118,6 +118,7 @@ dbt test --select tag:mart
 - `Regular` — `total_orders >= 4`;
 - `Occasional / At Risk` — остальные.
 Особенность датасета: последний заказ каждого пользователя приходится на якорную дату, поэтому `recency_days = 0` у всех (аналогично retention ~ 1.0) — сегментация опирается на Frequency и лояльность, а не на Recency.
+В витрине сохраняется `src_batch_num` (lineage батча, как у прочих incremental-фактов); батч-сканы опираются на `idx_fct_orders_enriched_batch_num` и `idx_fct_order_items_enriched_batch_num` (post_hook обеих моделей) — без них incremental-батч segments делал полный Seq Scan 419 МБ (повторное ревью 13.12).
 Как пользоваться: распределение клиентов по сегментам, сравнение сегментов по размеру корзины и reorder rate, фильтр по любимому департаменту; join к `dim_users_current` по `user_id`.
 
 ### Материализованные представления (пересчитываются каждый прогон)

@@ -8,6 +8,7 @@
         "{{ ensure_index('idx_fct_orders_enriched_user_id', this, 'user_id') }}",
         "{{ ensure_index('idx_fct_orders_enriched_order_date', this, 'order_date') }}",
         "{{ ensure_index('idx_fct_orders_enriched_order_id', this, 'order_id') }}",
+        "{{ ensure_index('idx_fct_orders_enriched_batch_num', this, 'src_batch_num') }}",
         "ANALYZE {{ this }}"
     ]
 ) }}
@@ -23,6 +24,9 @@ WITH items_agg AS (
         order_id,
         COUNT(*)                                   AS items_count,
         SUM(CASE WHEN reordered THEN 1 ELSE 0 END) AS reordered_items_count,
+        -- по инварианту order_product_sk пара (order_id, product_id) уникальна,
+        -- поэтому distinct = items_count; COUNT(DISTINCT) оставлен для честной
+        -- семантики колонки (Sort order_id, product_id стоит ~1.3 с/батч)
         COUNT(DISTINCT product_id)                 AS distinct_products_count
     FROM {{ ref('fct_order_items') }}
     {% if is_incremental() %}

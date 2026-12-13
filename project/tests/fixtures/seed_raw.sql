@@ -77,8 +77,9 @@ INSERT INTO raw.order_products (order_id, product_id, add_to_cart_order, reorder
     (5002, 4, 1, 0, 'train', 0, 'fixture'),
     (5002, 6, 2, 1, 'train', 0, 'fixture');
 
--- Журнал загрузок: чистим перед вставкой (идемпотентность повторных прогонов)
-DELETE FROM raw.load_log;
+-- Журнал загрузок: чистим перед вставкой (идемпотентность повторных прогонов);
+-- TRUNCATE вместо DELETE без WHERE (смоук-БД, счётчики identity не важны)
+TRUNCATE TABLE raw.load_log;
 INSERT INTO raw.load_log (batch_num, operation, status, orders_loaded, order_products_loaded, deleted_orders, deleted_order_products, duration_seconds, started_at, finished_at)
 VALUES
     (NULL, 'load_reference', 'success', 0, 0, 0, 0, 0.1, now(), now()),

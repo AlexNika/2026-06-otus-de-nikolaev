@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shlex
 import shutil
 import subprocess
 
@@ -131,11 +132,14 @@ def run_dbt(
     if full_refresh:
         cmd.append('--full-refresh')
 
+    # Селектор может содержать доп. флаги отбора dbt (например
+    # 'tag:mart --exclude tag:mv_heavy'): shlex.split корректно разбирает
+    # кавычки и пробелы, токены передаются как отдельные аргументы CLI.
     cmd += [
         '--project-dir', DBT_PROJECT_DIR,
         '--profiles-dir', DBT_PROFILES_DIR,
         '--select',
-        *selector.split(),
+        *shlex.split(selector),
         '--vars', vars_json_value,
     ]
 

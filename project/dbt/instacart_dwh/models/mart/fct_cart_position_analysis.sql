@@ -10,11 +10,12 @@
 -- идёт по узкому ключу, без текстовых имён в Sort 33.8M строк); имена
 -- присоединяются после агрегации. unique_buyers — двухэтапный
 -- (product_id, user_id) -> product_id вместо COUNT(DISTINCT) (ревью 13.12).
+-- Два скана enriched осознанны: percentile требует построчных значений,
+-- buyers — дедупликации пар; оба агрегата hash-based, без широких сортировок.
 WITH pair_agg AS (
     SELECT
         product_id,
-        user_id,
-        COUNT(*) AS lines_count
+        user_id
     FROM {{ ref('fct_order_items_enriched') }}
     GROUP BY product_id, user_id
 ),

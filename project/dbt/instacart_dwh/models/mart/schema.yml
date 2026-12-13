@@ -612,6 +612,10 @@ models:
               arguments:
                 to: ref('dim_users_current')
                 field: user_id
+      - name: src_batch_num
+        description: "Raw batch the user's orders came from (single batch per user invariant); lineage key of the incremental slice."
+        data_tests:
+          - not_null
       - name: recency_days
         description: "Days between the user's last order and MAX(order_date) of fct_orders_enriched (equals order_anchor_date when vars are consistent); 0 for all users on the full dataset (anchor-date artifact)."
         data_tests:
