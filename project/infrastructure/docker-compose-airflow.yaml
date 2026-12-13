@@ -297,6 +297,40 @@ services:
         echo "Files in shared volumes:"
         echo
         ls -la /opt/airflow/{logs,dags,plugins}
+        echo
+        echo "Ensuring Airflow connections (dwh_postgres, minio_s3) and dbt packages:"
+        echo
+        su -s /bin/bash airflow <<'EOSU'
+        set -euo pipefail
+        dwh_conn_id="$${POSTGRES_CONN_ID:-dwh_postgres}"
+        minio_conn_id="$${MINIO_CONN_ID:-minio_s3}"
+        dbt_project_dir="$${DBT_PROJECT_DIR:-/opt/dbt/instacart_dwh}"
+        dbt_profiles_dir="$${DBT_PROFILES_DIR:-/opt/dbt}"
+        minio_extra="$$(python3 -c 'import json, os; print(json.dumps({"endpoint_url": "http://s3minio:9000", "region_name": os.getenv("S3_REGION") or "ru-moscow-1"}))')"
+
+        airflow connections delete "$${dwh_conn_id}" >/dev/null 2>&1 || true
+        airflow connections add "$${dwh_conn_id}" \
+          --conn-type postgres \
+          --conn-host dwh-postgres \
+          --conn-port 5432 \
+          --conn-schema "$${INSTACART_DATASOURCE_DBNAME:-instacart}" \
+          --conn-login "$${INSTACART_DATASOURCE_USERNAME:-instacart}" \
+          --conn-password "$${INSTACART_DATASOURCE_PASSWORD:-instacart_secret}"
+
+        airflow connections delete "$${minio_conn_id}" >/dev/null 2>&1 || true
+        airflow connections add "$${minio_conn_id}" \
+          --conn-type aws \
+          --conn-login "$${S3_ROOT_USER:-admin}" \
+          --conn-password "$${S3_ROOT_PASSWORD:-password123}" \
+          --conn-extra "$${minio_extra}"
+
+        if [[ -d "$${dbt_project_dir}/dbt_packages/dbt_utils" ]]; then
+          echo "dbt_packages/dbt_utils already installed, skipping dbt deps."
+        else
+          echo "Installing dbt packages (dbt deps)..."
+          dbt deps --project-dir "$${dbt_project_dir}" --profiles-dir "$${dbt_profiles_dir}"
+        fi
+        EOSU
 
     # yamllint enable rule:line-length
     environment:

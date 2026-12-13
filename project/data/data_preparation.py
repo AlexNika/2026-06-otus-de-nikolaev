@@ -4,6 +4,7 @@ Data Preparation Script for Instacart Market Basket Analysis
 
 RUN:
     cd project && python -m data.data_preparation
+    cd project && python -m data.data_preparation --upload-only
     (import `from data.utils import ...` requires running as a module from project/)
 
 INPUT:  data/raw/*.csv (Instacart source CSVs)
@@ -68,6 +69,7 @@ PROJECT: OTUS DE-2026-06 Project work (Instacart DWH)
 DATE: October 2026
 """
 
+import argparse
 import logging
 import os
 from pathlib import Path
@@ -170,6 +172,12 @@ def ensure_bucket() -> None:
 def upload_reference_data() -> None:
     """Upload static reference tables (aisles, departments, products)."""
     logger.info("Uploading reference data...")
+    missing = [RAW_DIR / f for f in REFERENCE_FILES if not (RAW_DIR / f).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            "Reference CSV file(s) not found: "
+            + ", ".join(str(p) for p in missing)
+        )
     for filename in REFERENCE_FILES:
         s3_key = f'reference/{filename}'
         s3.upload_file(str(RAW_DIR / filename), BUCKET_NAME, s3_key)   # boto3-stubs: Filename: str
@@ -322,6 +330,18 @@ def upload_batches_to_minio() -> None:
     """Upload all prepared batch directories to MinIO."""
     logger.info("Uploading batches to MinIO...")
 
+    missing = [
+        BATCHES_DIR / f'batch_{i:02d}' / filename
+        for i in range(NUM_BATCHES)
+        for filename in ('orders.csv', 'order_products.csv')
+        if not (BATCHES_DIR / f'batch_{i:02d}' / filename).is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(
+            f"Missing {len(missing)} prepared batch file(s) under {BATCHES_DIR} "
+            f"(first missing: {missing[0]}). Run without --upload-only to generate batches."
+        )
+
     for i in tqdm(range(NUM_BATCHES), unit=' batch', desc='Uploading to MinIO'):
         batch_dir = f'batch_{i:02d}'
         for filename in ['orders.csv', 'order_products.csv']:
@@ -331,10 +351,28 @@ def upload_batches_to_minio() -> None:
         logger.info(f"Uploaded {batch_dir} to MinIO")
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments."""
+    parser = argparse.ArgumentParser(
+        description='Prepare Instacart CSV batches and upload reference/batches to MinIO.',
+    )
+    parser.add_argument(
+        '--upload-only',
+        action='store_true',
+        help='Skip CSV partitioning and upload existing reference CSVs and data/batches/batch_00..NN to MinIO.',
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
     """Main execution pipeline."""
+    args = parse_args(argv)
+
     logger.info("=" * 60)
-    logger.info("Starting data preparation pipeline")
+    if args.upload_only:
+        logger.info("Starting MinIO upload-only pipeline (skipping CSV partitioning)")
+    else:
+        logger.info("Starting data preparation pipeline")
     logger.info(f"Target: {NUM_BATCHES} batches by user_id hash partitioning")
     logger.info("=" * 60)
 
@@ -344,18 +382,19 @@ def main() -> None:
     # Step 2: Upload static reference data
     upload_reference_data()
 
-    # Step 3: Process orders and build mapping
-    order_to_batch = prepare_orders()
+    if not args.upload_only:
+        # Step 3: Process orders and build mapping
+        order_to_batch = prepare_orders()
 
-    # Step 4: Process order_products using the mapping
-    prepare_order_products(order_to_batch)
+        # Step 4: Process order_products using the mapping
+        prepare_order_products(order_to_batch)
 
     # Step 5: Upload everything to MinIO
     upload_batches_to_minio()
 
     logger.info("=" * 60)
     logger.info("Data preparation completed successfully!")
-    logger.info(f"Total batches created: {NUM_BATCHES}")
+    logger.info(f"Total batches uploaded: {NUM_BATCHES}")
     logger.info("=" * 60)
 
 
