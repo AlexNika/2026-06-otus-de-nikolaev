@@ -2,29 +2,47 @@
 """Идемпотентное provisioning DataLens поверх витрин mart.* (TODO 4.2/4.3).
 
 Создаёт (или находит существующие) workbook, PostgreSQL-подключение под
-read-only пользователем datalens_ro и 4 датасета:
-  1. «Обзор и динамика заказов»        — fct_daily_orders_kpi + fct_hourly_order_patterns
-                                         (независимые источники: разное зерно, join дал бы fanout);
-  2. «Товарная аналитика»              — department/aisle summary + popularity ⟕ reorder ⟕ cart;
-  3. «Поведение клиентов и удержание»  — dim_users ⟕ segments, history ⟕ segments, retention;
-  4. «Market Basket Analysis»          — fct_product_cooccurrence.
+read-only пользователем datalens_ro и 9 однокорневых датасетов — по одному
+дереву источников на датасет (модель DataLens v2.9.0 однокорневая: запросы
+к аватарам вне единственного корня падают с UNBOUND_AVATAR, поэтому
+«мульти-рутовые» датасеты не используются, см. docs/datalens.md §3):
+
+  1. Заказы — дневные KPI            fct_daily_orders_kpi
+  2. Заказы — почасовые паттерны     fct_hourly_order_patterns
+  3. Категории — департаменты        fct_department_summary
+  4. Категории — полки               fct_aisle_summary (department_name уже внутри)
+  5. Товары — популярность/реордеры/корзина
+                                     fct_product_popularity ⟕ fct_reorder_summary
+                                     ⟕ fct_cart_position_analysis (1:1 product_id)
+  6. Клиенты — профиль и сегменты    dim_users ⟕ fct_user_segments (1:1 user_id)
+  7. Клиенты — история заказов       fct_user_order_history ⟕ fct_user_segments
+                                     (N:1 user_id; segments — только измерения!)
+  8. Клиенты — когортное удержание   fct_user_retention
+  9. Market Basket Analysis          fct_product_cooccurrence
+
+Правила моделирования (ревью 14.12):
+  * join только N:1 / 1:1 по уникальным ключам — без fanout строк;
+    агрегаты разных уровней (департамент vs полка) НЕ соединяются;
+  * меры sum — только аддитивные счётчики (orders_count, times_ordered,
+    total_items, new_users и т.п.); неаддитивные unique_*/active_users/
+    returning_users/unique_buyers и rates/avg остаются измерениями;
+  * в N:1-справочнике (segments при истории заказов) мер sum нет —
+    иначе счётчики пользователя умножаются на число его заказов.
 
 Работает через gateway RPC UI DataLens (open-source v2.9.0, образы запинены в
 infrastructure/docker-compose-datalens.yaml): /gateway/auth/auth/signin,
 /gateway/root/us/* и /gateway/root/bi/*. Публичного документированного API в
 open-source нет (experimental public API /api/v1 требует отдельного включения),
 поэтому используются те же RPC, что и UI — формат проверен на живом стенде.
-Подробности и ограничения — docs/datalens.md.
 
 Зависимости: только стандартная библиотека Python 3.10+ (urllib + cookiejar).
 
-Запуск (из project/):
-  python bi/provision_datalens.py                      # http://localhost:8088, admin/admin
-  python bi/provision_datalens.py --base-url http://192.168.10.109:8088 \
-      --admin-password "$AUTH_ADMIN_PASSWORD"
+Запуск (из project/, пароли через env, не через CLI — видны в ps):
+  set -a; source .env; set +a
+  python3 bi/provision_datalens.py
 
 Пароль datalens_ro по умолчанию совпадает с scripts/init.sql (демо-стенд);
-при ротации — ALTER ROLE datalens_ro PASSWORD '...' и --db-password / env
+при ротации — ALTER ROLE datalens_ro PASSWORD '...' и env
 INSTACART_DATALENS_RO_PASSWORD.
 
 Идемпотентность: workbook/connection/датасеты ищутся по имени в workbook;
@@ -43,73 +61,105 @@ import urllib.request
 import uuid
 
 # --- Спецификации датасетов -------------------------------------------------
-# avatar: table — таблица mart.*; root выводится из отсутствия join;
+# avatar: table — таблица mart.*; первый avatar без join = единственный корень;
 # join: {"left": <индекс avatar-а>, "column": <колонка в обеих таблицах>} —
-#       LEFT JOIN (N:1 / 1:1 по уникальным ключам, fanout исключён);
-# title — переопределение имени avatar-а (titles обязаны быть уникальны:
-#       второй avatar fct_user_segments получает суффикс);
-# measures — колонки, переводимые в MEASURE с агрегацией sum (аддитивные
-#       счётчики); rates/avg остаются DIMENSION (усреднять средние по дням
-#       математически некорректно — числитель/знаменатель есть в витринах);
-# hidden — дубли измерений joined-таблиц, скрываемые из списка полей.
+#       LEFT JOIN, только N:1 / 1:1 по уникальным ключам (без fanout);
+# measures — колонки, переводимые в MEASURE с агрегацией sum: ТОЛЬКО
+#       аддитивные счётчики; неаддитивные (unique_*, active_users,
+#       returning_users) и rates/avg остаются DIMENSION;
+# hidden — дубли измерений/счётчиков joined-таблиц, скрываемые из списка полей.
 
 DATASETS: list[dict] = [
     {
-        "name": "Обзор и динамика заказов",
+        "name": "1. Заказы — дневные KPI",
         "avatars": [
-            {"table": "fct_hourly_order_patterns",
-             "measures": ["orders_count", "unique_users"]},
             {"table": "fct_daily_orders_kpi",
-             "measures": ["orders_count", "active_users", "new_users",
-                          "returning_users", "total_items", "total_reordered_items"]},
+             "measures": ["orders_count", "new_users", "total_items",
+                          "total_reordered_items"]},
+            # active_users/returning_users — неаддитивные (user-days), измерения
         ],
     },
     {
-        "name": "Товарная аналитика",
+        "name": "1. Заказы — почасовые паттерны",
+        "avatars": [
+            {"table": "fct_hourly_order_patterns",
+             "measures": ["orders_count"]},
+            # unique_users — неаддитивный COUNT(DISTINCT), измерение
+        ],
+    },
+    {
+        "name": "2. Категории — департаменты",
         "avatars": [
             {"table": "fct_department_summary",
-             "measures": ["products_count", "times_ordered", "unique_buyers"]},
+             "measures": ["products_count", "times_ordered"]},
+            # unique_buyers — неаддитивный, измерение
+        ],
+    },
+    {
+        "name": "2. Категории — полки",
+        "avatars": [
+            # department_id/department_name уже внутри витрины — join с
+            # fct_department_summary не нужен (был бы 1:N fanout мер департамента)
             {"table": "fct_aisle_summary",
-             "join": {"left": 0, "column": "department_id"},
-             "measures": ["products_count", "times_ordered", "unique_buyers"],
-             "hidden": ["department_id", "department_name"]},
+             "measures": ["products_count", "times_ordered"]},
+        ],
+    },
+    {
+        "name": "2. Товары — популярность, реордеры, корзина",
+        "avatars": [
             {"table": "fct_product_popularity",
-             "measures": ["times_ordered", "unique_buyers"]},
+             "measures": ["times_ordered"]},
             {"table": "fct_reorder_summary",
-             "join": {"left": 2, "column": "product_id"},
+             "join": {"left": 0, "column": "product_id"},
              "measures": ["total_orders_with_product", "reorder_count"],
              "hidden": ["product_id", "product_name", "aisle_id", "aisle_name",
                         "department_id", "department_name"]},
             {"table": "fct_cart_position_analysis",
-             "join": {"left": 2, "column": "product_id"},
-             "measures": ["times_ordered", "unique_buyers", "first_position_count"],
+             "join": {"left": 0, "column": "product_id"},
+             "measures": ["first_position_count"],
              "hidden": ["product_id", "product_name", "aisle_id", "aisle_name",
-                        "department_id", "department_name"]},
+                        "department_id", "department_name",
+                        # дубли метрик popularity/reorder (то же зерно product):
+                        "avg_cart_position", "reorder_rate",
+                        "times_ordered", "unique_buyers"]},
         ],
     },
     {
-        "name": "Поведение клиентов и удержание",
+        "name": "3. Клиенты — профиль и сегменты",
         "avatars": [
             {"table": "dim_users",
-             "measures": ["total_orders", "total_distinct_products", "total_order_items"]},
+             "measures": ["total_orders", "total_distinct_products",
+                          "total_order_items"]},
             {"table": "fct_user_segments",
              "join": {"left": 0, "column": "user_id"},
-             "measures": ["total_orders", "total_items"],
-             "hidden": ["user_id", "first_order_date", "last_order_date", "total_orders"]},
-            {"table": "fct_user_order_history",
-             "measures": ["items_count", "reordered_items_count"]},
-            # Второй avatar той же таблицы: segments нужны и в дереве заказов
-            # (фильтр по сегменту для графика роста корзины). Titles уникальны.
-            {"table": "fct_user_segments", "title": "mart.fct_user_segments (1)",
-             "join": {"left": 2, "column": "user_id"},
-             "measures": ["total_orders", "total_items"],
-             "hidden": ["user_id", "src_batch_num"]},
-            {"table": "fct_user_retention",
-             "measures": ["orders_count"]},
+             "measures": ["total_items"],
+             "hidden": ["user_id", "first_order_date", "last_order_date",
+                        "total_orders"]},
         ],
     },
     {
-        "name": "Market Basket Analysis",
+        "name": "3. Клиенты — история заказов",
+        "avatars": [
+            {"table": "fct_user_order_history",
+             "measures": ["items_count", "reordered_items_count"]},
+            # N:1-справочник: только измерения для фильтра/группировки.
+            # Мер sum здесь нет: total_orders пользователя иначе умножился бы
+            # на число его заказов (fanout агрегата, ревью P1 #2).
+            {"table": "fct_user_segments",
+             "join": {"left": 0, "column": "user_id"},
+             "hidden": ["user_id", "src_batch_num", "total_orders", "total_items"]},
+        ],
+    },
+    {
+        "name": "3. Клиенты — когортное удержание",
+        "avatars": [
+            {"table": "fct_user_retention",
+             "measures": ["orders_count"]},
+            # cohort_size/active_users/retention_rate — измерения (зерно когорта×месяц)
+        ],
+    },
+    {
+        "name": "4. Market Basket Analysis",
         "avatars": [
             {"table": "fct_product_cooccurrence",
              "measures": ["co_occurrence_count"]},
@@ -142,6 +192,9 @@ class DataLensClient:
         )
 
     def post(self, path: str, body: dict, retry_auth: bool = True):
+        # noinspection PyTypeChecker
+        # PyCharm (Python 3.14 typeshed): ложное срабатывание bytes vs Buffer
+        # на data= у urllib.request.Request — bytes корректен для Request.
         req = urllib.request.Request(
             self.base_url + path,
             data=json.dumps(body).encode("utf-8"),
@@ -251,12 +304,18 @@ def build_updates(spec: dict, connection_id: str, hashes: dict[str, str]) -> tup
         if table not in source_ids:
             sid = str(uuid.uuid4())
             source_ids[table] = sid
+            key = "mart." + table
+            if key not in hashes:
+                raise RuntimeError(
+                    f"таблица {key} не найдена в getSources — "
+                    "витрины mart.* не собраны (dbt build) или нет прав?"
+                )
             updates.append({"action": "add_source", "source": {
                 "id": sid, "title": table, "group": ["mart"],
                 "source_type": "PG_TABLE", "connection_id": connection_id,
                 "parameters": {"schema_name": "mart", "table_name": table},
                 "tab_title": None, "form": None, "disabled": False,
-                "parameter_hash": hashes["mart." + table],
+                "parameter_hash": hashes[key],
             }})
         aid = str(uuid.uuid4())
         avatar_ids.append(aid)
@@ -288,12 +347,18 @@ def build_updates(spec: dict, connection_id: str, hashes: dict[str, str]) -> tup
 
 
 def apply_field_settings(dataset: dict, avatar_spec: dict[str, dict]) -> tuple[int, int]:
-    """Проставляет MEASURE/sum и hidden по спецификации (после validate)."""
+    """Проставляет MEASURE/sum и hidden по спецификации (после validate).
+
+    Fail-fast: имя колонки из measures/hidden, не найденное в result_schema
+    (опечатка или переименование в dbt), — ошибка, а не молчаливый пропуск.
+    """
+    seen_cols: dict[str, set] = {aid: set() for aid in avatar_spec}
     n_measures = n_hidden = 0
     for field in dataset["result_schema"]:
         av = avatar_spec.get(field["avatar_id"])
         if av is None:
             continue
+        seen_cols[field["avatar_id"]].add(field["source"])
         if field["source"] in av.get("measures", []):
             field["type"] = "MEASURE"
             field["aggregation"] = "sum"
@@ -301,6 +366,16 @@ def apply_field_settings(dataset: dict, avatar_spec: dict[str, dict]) -> tuple[i
         if field["source"] in av.get("hidden", []):
             field["hidden"] = True
             n_hidden += 1
+    missing = []
+    for aid, av in avatar_spec.items():
+        for kind in ("measures", "hidden"):
+            for col in av.get(kind, []):
+                if col not in seen_cols[aid]:
+                    missing.append(f"mart.{av['table']}.{col} ({kind})")
+    if missing:
+        raise RuntimeError(
+            "колонки спецификации не найдены в result_schema: " + ", ".join(missing)
+        )
     return n_measures, n_hidden
 
 
@@ -314,7 +389,7 @@ def provision(client: DataLensClient, args: argparse.Namespace) -> int:
     else:
         workbook_id = client.create_workbook(
             args.workbook_title,
-            "Датасеты поверх витрин mart.* DWH Instacart (TODO 4.3)",
+            "Аналитические датасеты поверх витрин mart.* DWH Instacart",
         )
         print(f"[new] workbook «{args.workbook_title}»: {workbook_id}")
 
@@ -356,26 +431,29 @@ def provision(client: DataLensClient, args: argparse.Namespace) -> int:
 
     # Верификация: перечитываем датасеты и сверяем структуру
     print("\nИтог:")
+    entries = client.workbook_entries(workbook_id, "dataset")
     for spec in DATASETS:
-        entries = client.workbook_entries(workbook_id, "dataset")
         ds_id = entries.get(spec["name"])
         if not ds_id:
             print(f"  [FAIL] «{spec['name']}» не найден после provisioning")
             return 1
         ds = client.get_dataset(ds_id, workbook_id)
         measures = sum(1 for f in ds["result_schema"] if f["type"] == "MEASURE")
+        roots = sum(1 for a in ds["source_avatars"] if a["is_root"])
         print(f"  [ok] «{spec['name']}» {ds_id}: полей {len(ds['result_schema'])}, "
-              f"мер {measures}, связей {len(ds['avatar_relations'])}")
-    print(f"\nГотово: создано {created}, пропущено {len(DATASETS) - created}. "
-          "Помните: Preview-панель мульти-рутовых датасетов в v2.9.0 не работает "
-          "(ограничение версии) — данные проверяются чартами, см. docs/datalens.md.")
+              f"мер {measures}, связей {len(ds['avatar_relations'])}, корней {roots}")
+        if roots != 1:
+            print(f"  [FAIL] «{spec['name']}»: ожидался 1 корень, получено {roots}")
+            return 1
+    print(f"\nГотово: создано {created}, пропущено {len(DATASETS) - created}.")
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--base-url",
-                        default=os.environ.get("DATALENS_BASE_URL") or "http://localhost:8088")
+                        default=os.environ.get("DATALENS_BASE_URL")
+                        or f"http://localhost:{os.environ.get('UI_PORT') or '8088'}")
     parser.add_argument("--admin-login",
                         default=os.environ.get("DATALENS_ADMIN_LOGIN") or "admin")
     parser.add_argument("--admin-password",
@@ -393,8 +471,8 @@ def main() -> int:
     args = parser.parse_args()
     try:
         return provision(client=DataLensClient(args.base_url), args=args)
-    except RuntimeError as exc:
-        print(f"[error] {exc}", file=sys.stderr)
+    except (RuntimeError, KeyError, ConnectionError, urllib.error.URLError) as exc:
+        print(f"[error] {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
 
 

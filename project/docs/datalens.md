@@ -27,9 +27,10 @@ docker compose --profile datalens up -d
 ```
 
 UI: <http://localhost:8088> (`UI_PORT` в `.env`), вход `admin` /
-`AUTH_ADMIN_PASSWORD`. На Rigel (WSL2 16 GB) на время работы DataLens
-допустимо остановить airflow/monitoring (`docker stop ...`); на MS-01
-(64 GB) ресурсов достаточно для полного стека.
+`AUTH_ADMIN_PASSWORD`. Полный стек (DWH + Airflow + MinIO + monitoring +
+DataLens, 24 контейнера) помещается в WSL2 16 GB: замерено **11.3/15.5 GiB**,
+все контейнеры healthy — останавливать airflow/monitoring не обязательно
+(допустимо при нехватке RAM, но не требуется).
 
 **Особенность первого старта**: `datalens-temporal` может выйти с `exited (1)`
 («postgres server is not available»), если `datalens-postgres` ещё инициализирует
@@ -45,9 +46,11 @@ host `dwh-postgres`, port `5432`, database `instacart`, user **`datalens_ro`**.
 `datalens_ro_secret`, ротация — `ALTER ROLE datalens_ro PASSWORD '...'`):
 
 - `USAGE` + `SELECT` на все таблицы/MV схемы `mart` (18/18 витрин);
-- `ALTER DEFAULT PRIVILEGES IN SCHEMA mart` — будущие объекты dbt (в т.ч.
-  после full-refresh с rename-танцем `__dbt_backup`) получают `SELECT`
-  автоматически;
+- `ALTER DEFAULT PRIVILEGES FOR ROLE instacart IN SCHEMA mart` — будущие
+  объекты dbt (в т.ч. после full-refresh с rename-танцем `__dbt_backup`)
+  получают `SELECT` автоматически; `FOR ROLE instacart` привязывает правило
+  к владельцу объектов dbt (= `INSTACART_DATASOURCE_USERNAME`), а не к
+  `CURRENT_USER` запуска init.sql;
 - `USAGE` на `control` + `SELECT` только на `control.v_dq_summary` и
   `control.v_dq_latest_failures` (агрегированная история DQ для технического
   экрана; сама `control.dq_test_results` недоступна);
@@ -58,83 +61,123 @@ host `dwh-postgres`, port `5432`, database `instacart`, user **`datalens_ro`**.
 `Check connection` (`verifyConnectionParams`) — HTTP 200. Raw SQL level: `off`
 (датасеты только из таблиц, субзапросы не используются).
 
-## 3. Датасеты (4 шт., workbook «Instacart DWH»)
+**Видимость метаданных (не утечка данных)**: `getSources` под `datalens_ro`
+показывает имена таблиц всех схем (40 объектов, включая `raw.*`/`dds.*`) —
+DataLens интроспектит `pg_catalog`, который читается любым пользователем.
+Попытка читать данные из чужих схем даёт `permission denied` (проверено).
+На демонстрации dropdown источников шире, чем реальные права на данные.
 
-Зерно витрин различается, поэтому датасеты — **мульти-рутовые**: независимые
-деревья источников в одном датасете; join только по уникальным ключам
-(N:1 / 1:1, LEFT), fanout исключён. Аддитивные счётчики — меры `sum`;
-rates/avg остаются измерениями (усреднять средние по дням некорректно —
-числитель/знаменатель есть в витринах, см. комментарии dbt-моделей).
-Дубли измерений joined-таблиц скрыты (`hidden`), DataLens сам добавляет
-суффиксы `(1)/(2)` к одноимённым полям разных источников.
+## 3. Датасеты: 1 датасет = 1 дерево (9 шт.)
 
-| # | Датасет | Источники и связи | Меры (sum) |
-|---|---------|-------------------|------------|
-| 1 | Обзор и динамика заказов | `fct_daily_orders_kpi` (root) + `fct_hourly_order_patterns` (root), **без join** (разное зерно: дата vs dow×час) | orders_count, unique_users (hourly); orders_count, active_users, new_users, returning_users, total_items, total_reordered_items (daily) |
-| 2 | Товарная аналитика | `fct_department_summary` (root) ⟕ `fct_aisle_summary` (department_id); `fct_product_popularity` (root) ⟕ `fct_reorder_summary` ⟕ `fct_cart_position_analysis` (product_id, 1:1) | products_count, times_ordered, unique_buyers (dept/aisle); times_ordered, unique_buyers (pop); total_orders_with_product, reorder_count (reo); times_ordered, unique_buyers, first_position_count (cart) |
-| 3 | Поведение клиентов и удержание | `dim_users` (root) ⟕ `fct_user_segments` (user_id, 1:1); `fct_user_order_history` (root) ⟕ второй avatar `fct_user_segments` (user_id, N:1); `fct_user_retention` (root) | total_orders, total_distinct_products, total_order_items (dim_users); total_orders, total_items (segments); items_count, reordered_items_count (history); orders_count (retention) |
-| 4 | Market Basket Analysis | `fct_product_cooccurrence` (root) | co_occurrence_count |
+**Модель DataLens v2.9.0 однокорневая** (`get_root_avatar_strict()` в
+`dl_core/components/dependencies/avatar_tree.py`): запрос к ≥2 аватарам
+резолвится только внутри дерева единственного корня; аватары вне корня дают
+`HTTP 400 ERR.DS_API.DS_CONFIG.UNBOUND_AVATAR`, а Preview-панель датасета с
+несколькими независимыми источниками падает с `KeyError` (ранги строятся
+только от корня). Validate/save принудительно оставляет `is_root=True` лишь
+у первого аватара. Поэтому «мульти-рутовые» датасеты (несколько независимых
+деревьев в одном) **не используются** — каждый датасет содержит одно дерево
+с одним корнем. Логические группы TODO 4.3 (4 вкладки дашборда) покрыты
+префиксами имён; на вкладку дашборда можно выносить несколько датасетов и
+связывать их общими селекторами по одноимённым полям
+(`department_name`, `user_segment` и т.п.).
 
-ID на локальном стенде Rigel (созданы 14.12.2026): workbook `bt021idd8c7it`,
-connection `p7egmb1m6trq7`, датасеты `4mtwpi7emwvkm`, `ucjonkzrvfygc`,
-`tbinupmo3m6eb`, `zhoq77z9876eh`. На MS-01 ID будут другими — скрипт
-provisioning ищет сущности по именам.
+Правила моделирования (ревью 14.12):
+
+- join только **N:1 / 1:1** по уникальным ключам (LEFT) — без fanout строк;
+  агрегаты разных уровней (департамент vs полка) **не соединяются**
+  (был бы 1:N fanout мер департамента); в `fct_aisle_summary` уже есть
+  `department_id`/`department_name` — join с департаментами не нужен;
+- меры `sum` — **только аддитивные счётчики** (`orders_count`, `times_ordered`,
+  `total_items`, `new_users`…); неаддитивные `unique_users`/`active_users`/
+  `returning_users`/`unique_buyers` (пре-агрегированные `COUNT(DISTINCT)`) и
+  rates/avg остаются **измерениями** — SUM по ним завысил бы KPI в 10–30 раз;
+- в N:1-справочнике (`fct_user_segments` при истории заказов) **мер sum нет** —
+  только измерения для фильтра/группировки; иначе счётчики пользователя
+  умножались бы на число его заказов (fanout агрегата);
+- дубли измерений/счётчиков joined-таблиц скрыты (`hidden`).
+
+| # | Датасет | Дерево | Меры (sum) |
+|---|---------|--------|------------|
+| 1 | 1. Заказы — дневные KPI | `fct_daily_orders_kpi` | orders_count, new_users, total_items, total_reordered_items |
+| 2 | 1. Заказы — почасовые паттерны | `fct_hourly_order_patterns` | orders_count |
+| 3 | 2. Категории — департаменты | `fct_department_summary` | products_count, times_ordered |
+| 4 | 2. Категории — полки | `fct_aisle_summary` | products_count, times_ordered |
+| 5 | 2. Товары — популярность, реордеры, корзина | `fct_product_popularity` ⟕ `fct_reorder_summary` ⟕ `fct_cart_position_analysis` (1:1 product_id) | times_ordered (pop), total_orders_with_product, reorder_count (reo), first_position_count (cart) |
+| 6 | 3. Клиенты — профиль и сегменты | `dim_users` ⟕ `fct_user_segments` (1:1 user_id) | total_orders, total_distinct_products, total_order_items (dim_users); total_items (segments) |
+| 7 | 3. Клиенты — история заказов | `fct_user_order_history` ⟕ `fct_user_segments` (N:1 user_id, справочник без мер) | items_count, reordered_items_count |
+| 8 | 3. Клиенты — когортное удержание | `fct_user_retention` | orders_count |
+| 9 | 4. Market Basket Analysis | `fct_product_cooccurrence` | co_occurrence_count |
+
+ID на локальном стенде Rigel (созданы 14.12.2026 **скриптом**): workbook
+`bt021idd8c7it`, connection `p7egmb1m6trq7`; датасеты: `6ovb2ou1m2e8o`,
+`8qxd4uru14t8q`, `2kr7yogrlgi8k`, `k29pg7tqtvyk2`, `8qxebew68hb0q`,
+`4mt90vqph8msm`, `ucjzqocwy2xwc`, `sahxom25rlw8a`, `6ovb21cguab4o`.
+На MS-01 ID будут другими — скрипт ищет сущности по именам; структура
+датасетов на обоих стендах идентична (создаётся одним кодом).
 
 ## 4. Воспроизведение: `bi/provision_datalens.py`
 
 Идемпотентный скрипт (stdlib Python 3.10+, без зависимостей) создаёт workbook,
-connection и 4 датасета через gateway RPC UI — те же, что использует браузер:
+connection и 9 датасетов через gateway RPC UI — те же, что использует браузер:
 `signin` → `getStructureItems`/`createWorkbook` → `getWorkbookEntries` →
 `verifyConnectionParams`/`createConnection` → `getSources` (parameter_hash) →
 `validateDataset` (updates `add_source`/`add_source_avatar`/`add_avatar_relation`,
 backend сам интроспектит таблицы и строит result_schema) → проставление
 мер/hidden → `createDataset`. Существующие сущности пропускаются по имени.
 
+Надёжность: fail-fast на отсутствующих в result_schema колонках спецификации
+(опечатка/переименование в dbt) и на отсутствующих в `getSources` таблицах
+(витрины не собраны); понятные `[error]` при недоступном DataLens
+(`URLError`/`ConnectionError`); сверка после создания (поля/меры/связи/корни,
+ожидается ровно 1 корень на датасет).
+
 ```bash
-# из project/ (локальный стенд):
-python bi/provision_datalens.py
-# MS-01 / другой хост:
-python bi/provision_datalens.py --base-url http://192.168.10.109:8088 \
-    --admin-password "$AUTH_ADMIN_PASSWORD"
+# из project/ — пароли через env (не через CLI: аргументы видны в ps aux):
+set -a; source .env; set +a
+python3 bi/provision_datalens.py
+# другой хост/порт:
+DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens.py
 ```
 
-Пароль `datalens_ro`: `--db-password` / env `INSTACART_DATALENS_RO_PASSWORD`
-(дефолт совпадает с `scripts/init.sql`). Скрипт печатает итоговую сверку
-(поля/меры/связи каждого датасета через `getDatasetByVersion`).
+`--base-url` по умолчанию читает `DATALENS_BASE_URL`, иначе `UI_PORT`
+(дефолт 8088). Пароль `datalens_ro`: env `INSTACART_DATALENS_RO_PASSWORD`
+(дефолт совпадает с `scripts/init.sql`).
 
-Проверено 14.12 на Rigel: повторный запуск — 4×skip + сверка OK; create-путь —
-временный датасет создан из чистого Python (16 полей / 1 мера, идентично
-UI-версии) и удалён.
+Проверено 14.12 на Rigel: повторный запуск — 9×skip + сверка OK; create-путь —
+все 9 датасетов созданы из чистого Python (после удаления старых версий),
+структура идентична спецификации; временные копии для теста удалены.
 
-## 5. Ограничения версии v2.9.0 (приняты осознанно)
+## 5. Ограничения и особенности версии v2.9.0
 
-1. **Preview-панель редактора датасета не работает для мульти-рутовых
-   датасетов**: data-api падает с `KeyError` в `avatar_tree.expand_required_avatar_ids`
-   (ранги строятся только от первого корня, `get_root_avatar_strict`).
-   Код идентичен в main `datalens-backend` — не исправлено ни в одной
-   open-source версии. **Чарты и дашборды работают**: запрос по полям одного
-   дерева резолвится корректно (проверено: D1 daily-KPI, D2 popularity+join,
-   D3 segments — HTTP 200 и рендер). Данные датасетов проверяются чартами,
-   а не Preview-панелью.
-2. **Одноимённые поля разных источников** получают суффиксы `(1)/(2)` и
-   уникальные guid глобально по датасету. В мастере чартов поле «times_ordered»
-   без суффикса может принадлежать другому дереву, чем кажется по имени —
-   кросс-деревьевый запрос даёт 500. Выбирать поля одного источника (в списке
-   полей мастер показывает источник при наведении; суффиксы соответствуют
-   порядку источников в датасете).
-3. **Транзиентный таймаут charts-engine** (`Promise timed out after 9500 ms`,
+1. **Однокорневая модель** (§3) — проектное решение, а не баг обходится:
+   мульти-рутовые датасеты в v2.9.0 ломают и Preview (`KeyError` в
+   `avatar_tree.expand_required_avatar_ids`), и любые запросы вне корня
+   (`UNBOUND_AVATAR`). Код идентичен в main `datalens-backend`. Upstream-issue
+   подготовлен (текст — в сессии 14.12); смежный #363 (403 на превью чарта) —
+   другой класс ошибки (auth), не наш случай.
+2. **Транзиентный таймаут charts-engine** (`Promise timed out after 9500 ms`,
    workerpool UI) наблюдался один раз под серией быстрых ретраев; лечится
    повтором запроса. На idle-стенде не воспроизводится.
+3. **Видимость метаданных чужих схем** в `getSources` — см. §2 (не утечка
+   данных, читать нельзя).
 
 ## 6. Верификация 14.12.2026 (Rigel, полные данные 33.8M)
 
 - `datalens_ro`: SELECT 18/18 объектов mart (вкл. 9 MV), `control.v_dq_summary`
   читается; `raw.orders` и `CREATE TABLE mart.*` — permission denied.
 - Check connection: HTTP 200.
-- Превью single-table датасета (D4): реальные строки cooccurrence (топ-пары
-  бананов, lift и т.д.).
-- Чарты: D1 `order_date × orders_count` (200), D2 `product_name × times_ordered (2)`
-  (рендер, 319 SVG), D3 `user_segment × total_orders` (рендер, 379 SVG).
+- **Preview всех 9 датасетов — данные без ошибок** (однокорневые деревья).
+- **Чарты по всем joined-деревьям** (мастер, реальные запросы data-api):
+  - Товары: `product_name × reorder_count + first_position_count` — все
+    3 аватара (pop⟕reo⟕cart) в одном запросе, рендер;
+  - История: `user_segment × items_count` (history⟕segments) — рендер,
+    фильтр по сегменту работает;
+  - Профиль: `user_segment × total_orders` (dim_users⟕segments) — рендер.
+- **Анти-fanout (SQL, эталон 33 819 106 позиций / 3 346 083 заказа)**:
+  `SUM(times_ordered)` департаментов = 33 819 106 (без join-умножения);
+  popularity alone = joined = 33 819 106; dim_users alone = joined =
+  3 346 083; history alone = joined = 33 819 106.
 - Локально достроены 3 отсутствовавшие витрины (`dim_aisles`, `dim_departments`,
   `fct_aisle_summary` — след прерванного full-refresh 13.12, notes.md#N17):
   `dbt build --select ...` PASS=19/19, MV за 174 с.
@@ -144,13 +187,18 @@ UI-версии) и удалён.
 1. `git pull --ff-only` в `/opt/instacart-dwh`.
 2. Идемпотентно применить `scripts/init.sql` к БД `instacart` (роль
    `datalens_ro` + гранты; роль кластерная — создаётся один раз).
-3. Проверить, что порт `8088` свободен.
+3. Проверить, что порт `8088` (`UI_PORT`) свободен.
 4. `docker compose -f /opt/instacart-dwh/project/infrastructure/docker-compose.yaml --profile datalens up -d`
    (останавливать airflow/monitoring не нужно — 64 GB). При exited(1) temporal —
    `docker start datalens-temporal` и повторить up (см. §1).
-5. Из `project/`: `python bi/provision_datalens.py --admin-password <AUTH_ADMIN_PASSWORD из .env>`
-   (скрипт создаст workbook/connection/4 датасета; `dwh-postgres:5432` резолвится
-   внутри сети compose).
-6. UI `http://192.168.10.109:8088`: вход admin, Check connection, по одному
-   чарту на датасет (поля одного источника, §5.2).
+5. Из `project/` (пароли из `.env`, не через CLI-флаги — видны в `ps aux`):
+   ```bash
+   set -a; source .env; set +a
+   python3 bi/provision_datalens.py
+   ```
+   Скрипт создаст workbook/connection/9 датасетов (`dwh-postgres:5432`
+   резолвится внутри сети compose; `AUTH_ADMIN_PASSWORD` и
+   `INSTACART_DATALENS_RO_PASSWORD` берутся из env).
+6. UI `http://192.168.10.109:8088`: вход admin, Check connection, Preview
+   каждого датасета и по одному чарту на joined-датасет (Товары/История/Профиль).
 7. `combine-*` не трогать; prune запрещён (AGENTS.md).

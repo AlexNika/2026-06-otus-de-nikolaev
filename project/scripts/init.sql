@@ -191,7 +191,10 @@ GRANT SELECT ON ALL TABLES IN SCHEMA mart TO datalens_ro;
 -- dbt создаёт витрины под пользователем instacart (dbt/profiles.yml);
 -- default privileges покрывает будущие таблицы/MV (в т.ч. после full-refresh
 -- с rename-танцем __dbt_backup) — GRANT выше закрывает только существующие.
-ALTER DEFAULT PRIVILEGES IN SCHEMA mart GRANT SELECT ON TABLES TO datalens_ro;
+-- FOR ROLE instacart явно привязывает правило к владельцу объектов dbt
+-- (= INSTACART_DATASOURCE_USERNAME), а не к CURRENT_USER запуска init.sql:
+-- при накатке под postgres/другим админом правило всё равно сработает для dbt.
+ALTER DEFAULT PRIVILEGES FOR ROLE instacart IN SCHEMA mart GRANT SELECT ON TABLES TO datalens_ro;
 
 -- Опционально: агрегированная история DQ для технического экрана DataLens
 -- (только view, без доступа к control.dq_test_results и прочим таблицам).
