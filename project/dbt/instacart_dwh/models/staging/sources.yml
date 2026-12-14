@@ -4,12 +4,30 @@ sources:
   - name: raw
     schema: raw
     loader: airflow
-    description: "Raw layer: loaded by instacart_batch_load DAG from SILO/MinIO"
+    description: "Raw layer: loaded by instacart_batch_load DAG from S3/MinIO"
 
     tables:
       - name: orders
         description: "Raw orders. 'test' eval_set filtered out upstream in data_preparation.py/prepare_orders(). ~3.4M rows"
-        loaded_at_field: null
+        # Свежесть по _load_dt: выставляется явно в instacart_batch_load_v2
+        # (naive UTC, _utcnow()); DEFAULT CURRENT_TIMESTAMP в DDL — только fallback.
+        # Пороги фиксированы (dbt 1.12 требует int, Jinja/env_var в count не проходит
+        # валидацию): warn 24 ч — предупреждение, error 48 ч — DQ-гейт, блокирующий
+        # staging-трансформацию. Повторный прогон после простоя >48 ч требует
+        # идемпотентной перезагрузки батча через instacart_batch_load_v2.
+        loaded_at_field: _load_dt
+        freshness:
+          warn_after:
+            count: 24
+            period: hour
+          error_after:
+            count: 48
+            period: hour
+          # Побатчевая свежесть: проверяется именно обрабатываемый батч
+          # (batch_num >= 0 из --vars; DAG/smoke всегда передают) — свежий батч
+          # не маскирует протухший. batch_num = -1 (ручной прогон без vars) —
+          # fallback на весь слой. Скан по существующему idx_raw_orders_batch.
+          filter: "{% if var('batch_num') >= 0 %}_batch_num = {{ var('batch_num') }}{% else %}true{% endif %}"
         columns:
           - name: order_id
             description: "Order primary key"
@@ -22,10 +40,22 @@ sources:
             data_tests:
               - not_null
               - accepted_values:
-                  values: [ 'prior', 'train']
+                  arguments:
+                    values: [ 'prior', 'train' ]
 
       - name: order_products
         description: "Raw order_products (prior + train merged). ~33.4M rows"
+        # Свежесть по _load_dt — те же пороги, что у raw.orders (батч грузится атомарно).
+        loaded_at_field: _load_dt
+        freshness:
+          warn_after:
+            count: 24
+            period: hour
+          error_after:
+            count: 48
+            period: hour
+          # Побатчевый фильтр — как у raw.orders (idx_raw_order_products_batch).
+          filter: "{% if var('batch_num') >= 0 %}_batch_num = {{ var('batch_num') }}{% else %}true{% endif %}"
         columns:
           - name: order_id
             description: "FK to raw.orders"
@@ -41,14 +71,18 @@ sources:
             data_tests:
               - not_null
               - accepted_values:
-                  values: [ 0, 1 ]
+                  arguments:
+                    values: [ 0, 1 ]
           - name: _source
             description: "Origin of row: prior or train"
             data_tests:
               - not_null
               - accepted_values:
-                  values: [ 'prior', 'train' ]
+                  arguments:
+                    values: [ 'prior', 'train' ]
 
+      # Справочники статичны (грузятся один раз) — freshness для них намеренно не задан,
+      # dbt source freshness проверяет только orders и order_products.
       - name: products
         description: "Reference: products (~50K rows)"
         columns:
@@ -57,22 +91,24 @@ sources:
           - name: aisle_id
             data_tests:
               - relationships:
-                  to: source('raw', 'aisles')
-                  field: aisle_id
+                  arguments:
+                    to: source('raw', 'aisles')
+                    field: aisle_id
           - name: department_id
             data_tests:
               - relationships:
-                  to: source('raw', 'departments')
-                  field: department_id
+                  arguments:
+                    to: source('raw', 'departments')
+                    field: department_id
 
       - name: aisles
-        description: "Reference: aisles. 134 raws"
+        description: "Reference: aisles. 134 rows"
         columns:
           - name: aisle_id
             data_tests: [not_null, unique]
 
       - name: departments
-        description: "Reference: departments. 21 raws"
+        description: "Reference: departments. 21 rows"
         columns:
           - name: department_id
             data_tests: [not_null, unique]
