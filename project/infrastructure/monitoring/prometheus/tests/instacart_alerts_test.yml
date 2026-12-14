@@ -4,14 +4,16 @@
 #
 # Запуск (из каталога infrastructure/monitoring/prometheus):
 #   promtool test rules tests/instacart_alerts_test.yml
-# или в контейнере (mount всего каталога prometheus):
-#   docker run --rm -v "$PWD:/prom:ro" prom/prometheus:v3.5.0 \
-#     promtool test rules /prom/tests/instacart_alerts_test.yml
+# или в контейнере (mount всего каталога prometheus, entrypoint promtool):
+#   docker run --rm --entrypoint promtool -v "$PWD:/prom:ro" prom/prometheus:v3.5.0 \
+#     test rules /prom/tests/instacart_alerts_test.yml
 #
 # Проверяет: fire/resolve, staleness-guard (age<24ч), фильтр активных *_v2,
-# operation=load_batch (skipped справочников не авария), absent-метрики DQ,
-# rate heartbeat (заморозка vs рост). Лейблы input_series минимальны —
-# exp_labels совпадают с ними + labels правила (job/instance не добавляются).
+# operation=load_batch (skipped справочников не авария), DQ status=fail (warn не
+# critical), absent-метрики DQ, rate heartbeat (заморозка vs рост), потерю
+# наблюдаемости (up{job=airflow-statsd}=0), оба пути DwhPostgresDown (pg_up/up).
+# Лейблы input_series минимальны — exp_labels совпадают с ними + labels правила
+# (job/instance не добавляются).
 rule_files:
   - ../rules/instacart_alerts.yml
 
@@ -91,11 +93,13 @@ tests:
               summary: 'Загрузка батча 3 FAILED'
               description: 'raw.load_log: последняя загрузка батча 3 (status=failed) провалена менее 24 ч назад. Проверь DAG instacart_batch_load_v2 и raw.load_log.'
 
-  # --- DqTestFailed: fire (failures>0) → resolve (ряд исчез/0) ---------------
+  # --- DqTestFailed: fire (fail, failures>0) → resolve (0) -------------------
   - interval: 15s
     input_series:
       - series: 'instacart_dq_failures_latest_failures{dag_id="instacart_marts_transform_v2",layer="mart",test_name="assert_x",model_name="fct_orders_enriched",status="fail",batch_num="6"}'
         values: '5+0x12 0+0x8'   # 5 до 3m, затем 0 (провал устранён)
+      - series: 'instacart_dq_failures_latest_age_seconds{dag_id="instacart_marts_transform_v2",layer="mart",test_name="assert_x",model_name="fct_orders_enriched",status="fail",batch_num="6"}'
+        values: '100+0x24'
     alert_rule_test:
       - eval_time: 2m
         alertname: DqTestFailed
@@ -116,11 +120,25 @@ tests:
         alertname: DqTestFailed
         exp_alerts: []
 
-  # --- DqTestError: fire (tests_error>0) -------------------------------------
+  # --- DqTestFailed: NO fire на warn (не блокирующий, не critical) -----------
+  - interval: 15s
+    input_series:
+      - series: 'instacart_dq_failures_latest_failures{dag_id="instacart_marts_transform_v2",layer="mart",test_name="assert_y",model_name="fct_orders_enriched",status="warn",batch_num="6"}'
+        values: '5+0x20'
+      - series: 'instacart_dq_failures_latest_age_seconds{dag_id="instacart_marts_transform_v2",layer="mart",test_name="assert_y",model_name="fct_orders_enriched",status="warn",batch_num="6"}'
+        values: '100+0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DqTestFailed
+        exp_alerts: []   # status="fail" фильтр отсекает warn
+
+  # --- DqTestError: fire (tests_error>0, age<24ч) ----------------------------
   - interval: 15s
     input_series:
       - series: 'instacart_dq_latest_tests_error{dag_id="instacart_transform_v2",layer="staging",batch_num="0"}'
         values: '2+0x20'
+      - series: 'instacart_dq_latest_age_seconds{dag_id="instacart_transform_v2",layer="staging",batch_num="0"}'
+        values: '100+0x20'
     alert_rule_test:
       - eval_time: 2m
         alertname: DqTestError
@@ -155,6 +173,24 @@ tests:
       - eval_time: 4m
         alertname: DwhPostgresDown
         exp_alerts: []
+
+  # --- DwhPostgresDown: fire (up{job=postgres}=0, pg_up absent) --------------
+  - interval: 15s
+    input_series:
+      - series: 'up{job="postgres"}'
+        values: '0+0x20'   # exporter недоступен → pg_up absent, срабатывает up==0
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DwhPostgresDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              category: availability
+              service: dwh-postgres
+              job: postgres
+            exp_annotations:
+              summary: 'DWH PostgreSQL недоступен'
+              description: 'pg_up=0 (postgres-exporter не может подключиться к dwh-postgres) или up{job="postgres"}=0 (exporter недоступен). Проверь контейнеры dwh-postgres и instacart-postgres-exporter.'
 
   # --- MinioDown: fire (up=0) ------------------------------------------------
   - interval: 15s
@@ -207,14 +243,34 @@ tests:
               service: airflow-scheduler
               job: airflow-statsd
             exp_annotations:
-              summary: 'Airflow scheduler: heartbeat остановлен'
-              description: 'rate(airflow_scheduler_heartbeat[5m])=0 более 2 мин — scheduler не шлёт heartbeat. Проверь контейнер airflow-scheduler и statsd-exporter (приёмник метрик).'
+              summary: 'Airflow scheduler не наблюдается (heartbeat остановлен или приёмник метрик недоступен)'
+              description: 'rate(airflow_scheduler_heartbeat[5m])=0 более 2 мин (scheduler не шлёт heartbeat) ИЛИ up{job="airflow-statsd"}=0 (statsd-exporter недоступен — метрики scheduler не собираются). Проверь контейнеры airflow-scheduler и statsd-exporter.'
 
-  # --- AirflowSchedulerDown: NO fire (heartbeat растёт) ----------------------
+  # --- AirflowSchedulerDown: fire (приёмник метрик недоступен, up=0) ---------
+  - interval: 15s
+    input_series:
+      - series: 'up{job="airflow-statsd"}'
+        values: '0+0x20'   # statsd-exporter недоступен → heartbeat absent
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AirflowSchedulerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              category: availability
+              service: airflow-scheduler
+              job: airflow-statsd
+            exp_annotations:
+              summary: 'Airflow scheduler не наблюдается (heartbeat остановлен или приёмник метрик недоступен)'
+              description: 'rate(airflow_scheduler_heartbeat[5m])=0 более 2 мин (scheduler не шлёт heartbeat) ИЛИ up{job="airflow-statsd"}=0 (statsd-exporter недоступен — метрики scheduler не собираются). Проверь контейнеры airflow-scheduler и statsd-exporter.'
+
+  # --- AirflowSchedulerDown: NO fire (heartbeat растёт, приёмник жив) --------
   - interval: 15s
     input_series:
       - series: 'airflow_scheduler_heartbeat{job="airflow-statsd"}'
         values: '0+1x40'   # +1 каждые 15 с → rate[5m]≈0.067 > 0
+      - series: 'up{job="airflow-statsd"}'
+        values: '1+0x40'   # приёмник жив → up==0 не срабатывает
     alert_rule_test:
       - eval_time: 3m
         alertname: AirflowSchedulerDown

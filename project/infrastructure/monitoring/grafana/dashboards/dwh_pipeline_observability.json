@@ -35,6 +35,14 @@
       "url": "/d/instacart-infra-health",
       "targetBlank": false,
       "tooltip": "Дашборд состояния инфраструктуры"
+    },
+    {
+      "title": "Alerts",
+      "type": "link",
+      "icon": "dashboard",
+      "url": "/d/instacart-alerts",
+      "targetBlank": false,
+      "tooltip": "Дашборд алертов (TODO 3.3)"
     }
   ],
   "templating": { "list": [] },

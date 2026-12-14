@@ -55,10 +55,12 @@ groups:
   - name: instacart_dq
     rules:
       - alert: DqTestFailed
-        # failures > 0 — прямое условие TODO. Ряд присутствует только когда
-        # v_dq_latest_failures отдаёт fail/warn-строки последнего прогона;
-        # при чистом прогоне метрика absent → алерт не срабатывает и гаснет.
-        expr: 'instacart_dq_failures_latest_failures > 0'
+        # failures > 0 у status=fail (жёсткий провал). warn — не блокирующий,
+        # под critical не попадает. Ряд присутствует только когда
+        # v_dq_latest_failures отдаёт fail-строки последнего прогона; при чистом
+        # прогоне метрика absent → алерт не срабатывает и гаснет. Guard age<24ч —
+        # симметрично DbtRunFailed (старый провал без прогонов не алертит вечно).
+        expr: 'instacart_dq_failures_latest_failures{status="fail"} > 0 and instacart_dq_failures_latest_age_seconds{status="fail"} < 86400'
         for: 1m
         labels:
           severity: critical
@@ -70,7 +72,8 @@ groups:
       - alert: DqTestError
         # Тесты со статусом error (failures=0, не выполнялись) — отдельный
         # warning: DQ-проверка фактически не прошла, но это не «провал строк».
-        expr: 'instacart_dq_latest_tests_error > 0'
+        # Guard age<24ч — симметрично DbtRunFailed/DqTestFailed.
+        expr: 'instacart_dq_latest_tests_error > 0 and instacart_dq_latest_age_seconds < 86400'
         for: 1m
         labels:
           severity: warning
@@ -122,14 +125,14 @@ groups:
 
       - alert: AirflowSchedulerDown
         # Scheduler шлёт heartbeat ~раз в 5 с; rate[5m]=0 более 2 мин → мёртв.
-        # Требует живого statsd-exporter (приёмника): если он недоступен,
-        # метрика absent и алерт не срабатывает — это видно по up{job="airflow-statsd"}.
-        expr: 'rate(airflow_scheduler_heartbeat[5m]) == 0'
+        # Второй путь: up{job="airflow-statsd"}=0 — приёмник метрик недоступен,
+        # heartbeat absent и scheduler не наблюдается (потеря наблюдаемости).
+        expr: 'rate(airflow_scheduler_heartbeat[5m]) == 0 or up{job="airflow-statsd"} == 0'
         for: 2m
         labels:
           severity: critical
           category: availability
           service: airflow-scheduler
         annotations:
-          summary: 'Airflow scheduler: heartbeat остановлен'
-          description: 'rate(airflow_scheduler_heartbeat[5m])=0 более 2 мин — scheduler не шлёт heartbeat. Проверь контейнер airflow-scheduler и statsd-exporter (приёмник метрик).'
+          summary: 'Airflow scheduler не наблюдается (heartbeat остановлен или приёмник метрик недоступен)'
+          description: 'rate(airflow_scheduler_heartbeat[5m])=0 более 2 мин (scheduler не шлёт heartbeat) ИЛИ up{job="airflow-statsd"}=0 (statsd-exporter недоступен — метрики scheduler не собираются). Проверь контейнеры airflow-scheduler и statsd-exporter.'

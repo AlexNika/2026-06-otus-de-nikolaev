@@ -47,6 +47,14 @@
       "url": "/d/instacart-dwh-pipeline",
       "targetBlank": false,
       "tooltip": "Дашборд пайплайна и DQ"
+    },
+    {
+      "title": "Alerts",
+      "type": "link",
+      "icon": "dashboard",
+      "url": "/d/instacart-alerts",
+      "targetBlank": false,
+      "tooltip": "Дашборд алертов (TODO 3.3)"
     }
   ],
   "templating": {

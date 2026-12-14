@@ -160,12 +160,12 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
 |---|---|---|---|
 | `DbtRunFailed` | pipeline | critical | последний прогон активного `*_v2` DAG FAILED и ему < 24 ч (`dbt_last_run_success==0 and dbt_last_run_age_seconds<86400`) |
 | `BatchLoadFailed` | pipeline | critical | последняя загрузка батча FAILED < 24 ч (`load_last_success{operation="load_batch"}==0 and age<86400`) |
-| `DqTestFailed` | dq | critical | `dq_failures_latest_failures > 0` (проваленные строки DQ-теста) |
-| `DqTestError` | dq | warning | `dq_latest_tests_error > 0` (тесты не выполнились, status=error) |
+| `DqTestFailed` | dq | critical | `dq_failures_latest_failures{status="fail"} > 0 and age<86400` (жёсткий провал; warn не critical) |
+| `DqTestError` | dq | warning | `dq_latest_tests_error > 0 and age<86400` (тесты не выполнились, status=error) |
 | `DwhPostgresDown` | availability | critical | `pg_up==0 or up{job="postgres"}==0` (БД или exporter недоступны) |
 | `MinioDown` | availability | critical | `up{job="minio-cluster"}==0` (MinIO не отвечает на скрейп) |
 | `MinioDegraded` | availability | warning | `minio_cluster_health_status==0` (доступен, но DEGRADED) |
-| `AirflowSchedulerDown` | availability | critical | `rate(airflow_scheduler_heartbeat[5m])==0` более 2 мин |
+| `AirflowSchedulerDown` | availability | critical | `rate(airflow_scheduler_heartbeat[5m])==0 or up{job="airflow-statsd"}==0` более 2 мин (scheduler мёртв ИЛИ приёмник метрик недоступен) |
 
 Учтённые нюансы (см. «Контракты метрик» ниже):
 - **Stale FAILED**: `dbt_last_run_success==0` зажигается и на архивной строке.
@@ -177,18 +177,24 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
   `operation="load_batch"`.
 - **Absent-метрики нарушений**: `dq_failures_latest_failures` отсутствует при чистом
   прогоне → `>0` корректно не срабатывает и гаснет (отдельный `or vector(0)` не нужен).
-- **rate heartbeat**: при мёртвом scheduler счётчик замирает → `rate[5m]=0`;
-  `for: 2m` гасит ложное срабатывание на старте приёмника (первый sample ещё не даёт
-  rate). Требует живого statsd-exporter: если он недоступен, метрика absent —
-  это видно по `up{job="airflow-statsd"}` на Infrastructure Health.
+- **DQ status=fail + staleness**: `DqTestFailed` только по `status="fail"` (warn —
+  не блокирующий, под critical не попадает); guard `age<86400` симметричен
+  `DbtRunFailed` (старый провал без прогонов не алертит вечно). `DqTestError` — тот же guard.
+- **rate heartbeat / потеря наблюдаемости**: при мёртвом scheduler счётчик замирает
+  → `rate[5m]=0`; `for: 2m` гасит ложное срабатывание на старте приёмника (первый
+  sample ещё не даёт rate). Если недоступен сам statsd-exporter (heartbeat absent),
+  срабатывает второй путь `up{job="airflow-statsd"}==0` — потеря наблюдаемости
+  scheduler тоже алертится, а не только видна на дашборде.
 
 **Alertmanager**: route `group_by=[alertname,category]`, group_wait 30s,
-group_interval 5m, repeat_interval 4h. Ингибиция: critical гасит warning в той же
-category/service (`DqTestFailed`→`DqTestError`, `MinioDown`→`MinioDegraded`).
-Receiver по умолчанию — **null** (без внешней отправки): алерты видны в UI/API,
-секретов не требуется. Канал (webhook/email; Telegram — через webhook-relay)
-подключается правкой `alertmanager.yml` (примеры в комментариях файла).
-Alertmanager НЕ интерполирует `.env` — секреты вписываются в конфиг (не коммитить).
+group_interval 5m, repeat_interval 4h. Ингибиция: critical гасит warning с equal
+`[category,service,dag_id,layer]` — точечно: `DqTestFailed`→`DqTestError` только в
+том же DAG×слое, `MinioDown`→`MinioDegraded` для того же сервиса (у availability
+dag_id/layer absent=absent). Receiver по умолчанию — **null** (без внешней отправки):
+алерты видны в UI/API, секретов не требуется. Канал (webhook/email/Telegram —
+нативный `telegram_configs` есть в v0.28.1) подключается правкой `alertmanager.yml`
+(примеры в комментариях файла). Alertmanager НЕ интерполирует `.env` — секреты
+вписываются в конфиг (не коммитить).
 
 **Где смотреть**: Prometheus `http://localhost:9090/alerts`, Alertmanager
 `http://localhost:9093`, Grafana `http://localhost:3000/d/instacart-alerts`.
@@ -199,9 +205,11 @@ Alertmanager НЕ интерполирует `.env` — секреты впис�
 пересоздание контейнера prometheus. Правила валидируются `promtool check rules`.
 
 **Unit-тесты правил**: `monitoring/prometheus/tests/instacart_alerts_test.yml`
-(`promtool test rules`) — 10 сценариев: fire/resolve, staleness-guard, v2-фильтр,
-operation-фильтр, absent DQ, rate heartbeat (заморозка vs рост). Каталог `tests/`
-НЕ монтируется в Prometheus (glob `rules/*.yml` не подхватывает тест как правило).
+(`promtool test rules`) — 13 сценариев: fire/resolve, staleness-guard, v2-фильтр,
+operation-фильтр, DQ status=fail (warn no-fire), absent DQ, rate heartbeat
+(заморозка vs рост), потеря наблюдаемости (up{job=airflow-statsd}=0), оба пути
+DwhPostgresDown (pg_up=0 и up{job=postgres}=0). Каталог `tests/` НЕ монтируется в
+Prometheus (glob `rules/*.yml` не подхватывает тест как правило).
 Запуск:
 ```bash
 cd infrastructure/monitoring/prometheus
@@ -226,15 +234,23 @@ docker run --rm --entrypoint promtool -v "$PWD:/prom:ro" \
 
 - `promtool check rules` — SUCCESS, 8 правил; `promtool check config` — valid;
   `amtool check-config` — SUCCESS (route, 1 inhibit, 1 receiver).
-- `promtool test rules tests/instacart_alerts_test.yml` — SUCCESS, 10 сценариев
-  (fire/resolve, staleness-guard, v2-фильтр, operation-фильтр, absent DQ, rate heartbeat).
+- `promtool test rules tests/instacart_alerts_test.yml` — SUCCESS, 13 сценариев
+  (fire/resolve, staleness-guard, v2-фильтр, operation-фильтр, DQ status=fail /
+  warn no-fire, absent DQ, rate heartbeat, потеря наблюдаемости up{job=airflow-statsd}=0,
+  оба пути DwhPostgresDown pg_up=0 / up{job=postgres}=0).
 - Live: `DbtRunFailed` firing на реальном провале `instacart_marts_transform_v2`
   (FAILED, age ~20.7 ч < 24 ч) и доставлен в Alertmanager (active); остальные 7
-  правил inactive — ложных срабатываний на здоровом стеке нет.
+  правил inactive (health ok) — ложных срабатываний на здоровом стеке нет.
 - 7 PromQL-выражений дашборда `instacart-alerts` — 0 ошибок; метрика `ALERTS`
   отдаёт firing-алерт; дашборд provisioned (10 панелей) и отрендерен в браузере
   (Firing=1/Critical=1, таблица `DbtRunFailed critical pipeline marts batch 6`).
-- PyCharm inspections: 0 проблем по 6 новым/изменённым файлам.
+- PyCharm inspections: 0 проблем по новым/изменённым файлам.
+- Ревью f57b01f (Approve with minor comments): P2/P3 закрыты — `AirflowSchedulerDown`
+  += `or up{job="airflow-statsd"}==0`; `DqTestFailed` `{status="fail"}` + staleness-guard
+  (симметрично `DbtRunFailed`), `DqTestError` staleness-guard; inhibit equal
+  `[category,service,dag_id,layer]` (точечная ингибиция); unit-тест up{job=postgres}==0;
+  `--entrypoint promtool` в шапке теста; `model_name` в таблицах дашборда; ссылки
+  Alerts в соседних дашбордах; нативный `telegram_configs` в комментарии Alertmanager.
 
 ## Деплой на MS-01 после merge
 

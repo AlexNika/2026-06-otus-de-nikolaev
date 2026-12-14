@@ -24,17 +24,18 @@ route:
   group_interval: 5m     # интервал досылки новых алертов в существующей группе
   repeat_interval: 4h    # повтор неразрешённого инцидента
 
-# Ингибиция: critical гасит warning в той же категории/сервисе.
-# Примеры: DqTestFailed (critical) гасит DqTestError (warning) в слое dq;
-# MinioDown (critical) гасит MinioDegraded (warning) для s3minio.
-# equal по category+service: у pipeline/dq алертов service отсутствует —
-# совпадение absent=absent корректно ограничивает ингибицию категорией.
+# Ингибиция: critical гасит warning в той же категории/сервисе и том же
+# DAG×слое. Примеры: DqTestFailed (critical) гасит DqTestError (warning)
+# только в том же dag_id×layer; MinioDown (critical) гасит MinioDegraded
+# (warning) для s3minio. equal по category+service+dag_id+layer: у availability
+# алертов dag_id/layer отсутствуют (absent=absent), у DQ — совпадают по DAG×слою,
+# поэтому ингибиция точечная, а не «любой critical гасит все warning категории».
 inhibit_rules:
   - source_matchers:
       - severity="critical"
     target_matchers:
       - severity="warning"
-    equal: ['category', 'service']
+    equal: ['category', 'service', 'dag_id', 'layer']
 
 receivers:
   # Null-receiver: алерты принимаются, но никуда не отправляются (видны в UI/API).
@@ -55,5 +56,11 @@ receivers:
   #       auth_password: '<secret>'
   #       send_resolved: true
   #
-  # Telegram напрямую не поддерживается — обычно через webhook-relay
-  # (напр. alertmanager-bot / telegram-webhook), см. webhook_configs выше.
+  # Telegram — нативный receiver (telegram_configs, поддерживается в v0.28.1):
+  # - name: default
+  #   telegram_configs:
+  #     - bot_token: '<telegram-bot-token>'
+  #       chat_id: <chat-id>                    # числовой id чата/канала
+  #       api_url: 'https://api.telegram.org'   # опционально (прокси)
+  #       parse_mode: 'HTML'
+  #       send_resolved: true
