@@ -172,3 +172,28 @@ WHERE d.status IN ('fail', 'warn', 'error');
 
 -- Detail Data Store schema for dbt dds layer
 CREATE SCHEMA IF NOT EXISTS dds;
+
+-- Read-only пользователь для DataLens (TODO 4.2): BI ходит в DWH только под
+-- datalens_ro, без прав на запись и без доступа к raw/staging/dds.
+-- Пароль — демо-стендовый (как AUTH_ADMIN_PASSWORD и ключи vendored-compose);
+-- для боевого стенда ротация: ALTER ROLE datalens_ro PASSWORD '...'.
+-- Идемпотентно: существующий пароль не перезаписывается.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'datalens_ro') THEN
+        CREATE ROLE datalens_ro LOGIN PASSWORD 'datalens_ro_secret';
+    END IF;
+END
+$$;
+
+GRANT USAGE ON SCHEMA mart TO datalens_ro;
+GRANT SELECT ON ALL TABLES IN SCHEMA mart TO datalens_ro;
+-- dbt создаёт витрины под пользователем instacart (dbt/profiles.yml);
+-- default privileges покрывает будущие таблицы/MV (в т.ч. после full-refresh
+-- с rename-танцем __dbt_backup) — GRANT выше закрывает только существующие.
+ALTER DEFAULT PRIVILEGES IN SCHEMA mart GRANT SELECT ON TABLES TO datalens_ro;
+
+-- Опционально: агрегированная история DQ для технического экрана DataLens
+-- (только view, без доступа к control.dq_test_results и прочим таблицам).
+GRANT USAGE ON SCHEMA control TO datalens_ro;
+GRANT SELECT ON control.v_dq_summary, control.v_dq_latest_failures TO datalens_ro;
