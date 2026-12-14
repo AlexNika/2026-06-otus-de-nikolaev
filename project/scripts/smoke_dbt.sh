@@ -46,7 +46,12 @@ $PSQL -d instacart_smoke -c "UPDATE raw.orders SET _load_dt = now() - interval '
 if $DBT source freshness $DBT_DIRS --select source:raw --vars "{\"batch_num\": 0}" >/dev/null 2>&1; then
     echo "FAIL: freshness-гейт пропустил протухший батч 0"; exit 1
 fi
-$DBT source freshness $DBT_DIRS --select source:raw --vars "{\"batch_num\": 1}" >/dev/null 2>&1
+# Батч 1 обязан остаться свежим; при падении показываем вывод dbt
+# (под >/dev/null set -e скрыл бы причину ошибки).
+if ! freshness_out=$($DBT source freshness $DBT_DIRS --select source:raw --vars "{\"batch_num\": 1}" 2>&1); then
+    echo "$freshness_out"
+    echo "FAIL: freshness батча 1 упал на свежей фикстуре"; exit 1
+fi
 # Возвращаем свежесть фикстуры (при следующем прогоне она пересоздаётся заново).
 $PSQL -d instacart_smoke -c "UPDATE raw.orders SET _load_dt = now() WHERE _batch_num = 0; UPDATE raw.order_products SET _load_dt = now() WHERE _batch_num = 0;"
 
