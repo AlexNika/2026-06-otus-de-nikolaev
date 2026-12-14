@@ -137,7 +137,12 @@ def load_frame(engine, spec: ProfileSpec, args: argparse.Namespace) -> tuple[pd.
     """Читает таблицу (целиком или детерминированным сэмплом) + общее число строк.
 
     setseed и ORDER BY random() выполняются в ОДНОМ соединении — сэмпл
-    воспроизводим при фиксированном seed. Технические колонки удаляются.
+    воспроизводим при фиксированном seed. random() parallel-unsafe, поэтому
+    сэмпл снимается одним процессом без parallel-скана. Объём скана ограничен
+    источником: батч-срез raw.order_products идёт по idx_raw_order_products_batch
+    (~1.14M строк батча 0), mart.fct_orders_enriched — ~3.35M строк (~419 MB),
+    а не все 33.8M позиций; поэтому сэмплирование укладывается в секунды.
+    Технические колонки удаляются.
     """
     where = ' WHERE _batch_num = :batch_num' if spec.batch_filter else ''
     params: dict = {'batch_num': args.batch_num} if spec.batch_filter else {}
@@ -201,8 +206,9 @@ def render_readme(out_dir: Path, summary: dict) -> None:
         'Перегенерация (из `project/`, стек поднят, данные загружены):',
         '',
         '```bash',
-        '.venv-profiling/Scripts/python.exe -m data.profile_data            # все группы',
+        '.venv-profiling/Scripts/python.exe -m data.profile_data            # все 7 отчётов (Windows/Rigel)',
         '.venv-profiling/Scripts/python.exe -m data.profile_data --groups reference',
+        '.venv-profiling/bin/python -m data.profile_data                    # Linux/MS-01 (venv — тем же requirements-profiling.txt)',
         '```',
         '',
         '| Отчёт | Источник | Режим | Всего строк | В профиле | Размер | Сгенерирован (UTC) |',

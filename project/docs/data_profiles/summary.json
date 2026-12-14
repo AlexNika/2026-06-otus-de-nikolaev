@@ -11,7 +11,7 @@
     "profiled_rows": 134,
     "size_bytes": 844253,
     "db": "instacart@localhost:5433",
-    "generated_at": "2026-12-14 11:41"
+    "generated_at": "2026-12-14 12:37"
   },
   "departments": {
     "source": "raw.departments",
@@ -23,9 +23,9 @@
     "seed": null,
     "total_rows": 21,
     "profiled_rows": 21,
-    "size_bytes": 674151,
+    "size_bytes": 674083,
     "db": "instacart@localhost:5433",
-    "generated_at": "2026-12-14 11:41"
+    "generated_at": "2026-12-14 12:37"
   },
   "products": {
     "source": "raw.products",
@@ -37,9 +37,9 @@
     "seed": null,
     "total_rows": 49688,
     "profiled_rows": 49688,
-    "size_bytes": 944563,
+    "size_bytes": 944573,
     "db": "instacart@localhost:5433",
-    "generated_at": "2026-12-14 11:41"
+    "generated_at": "2026-12-14 12:37"
   },
   "batch_00_orders": {
     "source": "raw.orders",
@@ -51,9 +51,9 @@
     "seed": null,
     "total_rows": 112180,
     "profiled_rows": 112180,
-    "size_bytes": 636051,
+    "size_bytes": 636041,
     "db": "instacart@localhost:5433",
-    "generated_at": "2026-12-14 11:41"
+    "generated_at": "2026-12-14 12:37"
   },
   "batch_00_order_products": {
     "source": "raw.order_products",
@@ -65,9 +65,9 @@
     "seed": 0.42,
     "total_rows": 1140194,
     "profiled_rows": 200000,
-    "size_bytes": 563698,
+    "size_bytes": 563764,
     "db": "instacart@localhost:5433",
-    "generated_at": "2026-12-14 11:41"
+    "generated_at": "2026-12-14 12:37"
   },
   "mart_fct_orders_enriched": {
     "source": "mart.fct_orders_enriched",
@@ -79,9 +79,9 @@
     "seed": 0.42,
     "total_rows": 3346083,
     "profiled_rows": 200000,
-    "size_bytes": 902240,
+    "size_bytes": 902307,
     "db": "instacart@localhost:5433",
-    "generated_at": "2026-12-14 11:42"
+    "generated_at": "2026-12-14 12:37"
   },
   "mart_fct_user_segments": {
     "source": "mart.fct_user_segments",
@@ -93,8 +93,8 @@
     "seed": 0.42,
     "total_rows": 206209,
     "profiled_rows": 200000,
-    "size_bytes": 1059322,
+    "size_bytes": 1059329,
     "db": "instacart@localhost:5433",
-    "generated_at": "2026-12-14 11:42"
+    "generated_at": "2026-12-14 12:37"
   }
 }

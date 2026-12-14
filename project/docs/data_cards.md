@@ -89,7 +89,7 @@
 | Колонка | Тип | Допустимые значения | Пропуски |
 |---|---|---|---|
 | `product_id` | BIGINT | PK (unique + not_null) | 0 NULL |
-| `product_name` | VARCHAR(255) | Непустое наименование; практически уникально per row | 0 NULL |
+| `product_name` | VARCHAR(255) | Непустое наименование; уникально per row (49 688 / 49 688 без дублей) | 0 NULL |
 | `aisle_id` | INTEGER | FK → `raw.aisles` (relationships), **1..134** | 0 NULL |
 | `department_id` | INTEGER | FK → `raw.departments` (relationships), **1..21** | 0 NULL |
 
@@ -161,7 +161,7 @@
 
 - **Гранулярность**: заказ (`order_id`, PK); incremental `delete+insert` по батчу.
 - **Объём**: 3 346 083 (1:1 к `dds.fct_orders`, reconciliation + `assert_fct_orders_enriched_matches_dds`).
-- **Ключевые метрики**: `items_count` **1..145** (≥ 1 — пустых заказов нет); `reorder_rate` **0..1** per order; средний размер корзины **10.11**; `total_reordered_items` согласован с `items_count × reorder_rate` (допуск округления).
+- **Ключевые метрики**: `items_count` **1..145** (≥ 1 — пустых заказов нет); `reorder_rate` **0..1** per order; средний размер корзины **10.11**; `reordered_items_count` согласован с `items_count × reorder_rate` (допуск округления: rate округлён до 4 знаков). `total_reordered_items` — колонка `fct_daily_orders_kpi`, не enriched.
 - **Профиль**: [mart_fct_orders_enriched.html](data_profiles/mart_fct_orders_enriched.html) (сэмпл 200 000, seed 0.42, minimal).
 
 ### 5.2. `mart.fct_user_segments` — поведенческая сегментация (RFM без стоимости)
@@ -177,7 +177,7 @@
 | Regular | 108 541 | 52.6% |
 | Occasional / At Risk | 8 686 | 4.2% |
 
-- **Особенности**: `recency_days = 0` у всех (артефакт якорных дат, см. §1); `avg_days_between_orders` NULL у пользователей с 1 заказом; `favorite_department(_id)` not_null (INNER JOIN под контракт — пустых корзин нет).
+- **Особенности**: `recency_days = 0` у всех (артефакт якорных дат, см. §1); `avg_days_between_orders` NULL у пользователей с 1 заказом (контракт модели; на полных данных min `total_orders` = 3, фактических NULL = 0 — сценарий покрыт smoke-фикстурой); `favorite_department(_id)` not_null (INNER JOIN под контракт — пустых корзин нет).
 - **Профиль**: [mart_fct_user_segments.html](data_profiles/mart_fct_user_segments.html) (сэмпл 200 000, seed 0.42, minimal).
 
 ### 5.3. Остальные витрины (кратко; подробно — `dbt/instacart_dwh/README.md`)
@@ -193,8 +193,8 @@
 | `fct_daily_orders_kpi` | MV | день | Сверка с enriched (`assert_fct_daily_orders_kpi_matches_enriched`) |
 | `fct_hourly_order_patterns` | MV | `dow × hour` | unique комбинация |
 | `fct_user_retention` | MV | когорта × месяц | `cohort_size > 0`, `active_users <= cohort_size`; retention ≈ 1.0 — артефакт дат (§1) |
-| `fct_department_summary` / `fct_aisle_summary` | MV (`mv_heavy`) | департамент / полка | Агрегаты до join имён; `department_id` в aisle_summary |
-| `fct_product_popularity` / `fct_reorder_summary` | MV (`mv_heavy` для popularity) | товар | `aisle_id`/`department_id` для связей BI |
+| `fct_department_summary` / `fct_aisle_summary` | MV (`mv_heavy`) | департамент / полка | aisle_summary: предагрегация по целочисленным ключам до join имён; department_summary: GROUP BY после JOIN `dim_products` (с именем); `department_id` в aisle_summary |
+| `fct_product_popularity` / `fct_reorder_summary` | MV (`mv_heavy`) | товар | `aisle_id`/`department_id` для связей BI |
 | `fct_cart_position_analysis` | MV (`mv_heavy`) | товар | Позиции 1..145, `first_position_rate` 0..1 |
 | `fct_product_cooccurrence` | MV (`mv_heavy`) | пара товаров A<B | `support/confidence/lift`; тождество lift проверяется в замкнутой форме (`assert_cooccurrence_lift_consistent`); порог `cooccurrence_min_support` (50) |
 
