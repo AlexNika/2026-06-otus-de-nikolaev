@@ -104,7 +104,7 @@ DataLens интроспектит `pg_catalog`, который читается 
 | 3 | 2. Категории — департаменты | `fct_department_summary` | products_count, times_ordered |
 | 4 | 2. Категории — полки | `fct_aisle_summary` | products_count, times_ordered |
 | 5 | 2. Товары — популярность, реордеры, корзина | `fct_product_popularity` ⟕ `fct_reorder_summary` ⟕ `fct_cart_position_analysis` (1:1 product_id) | times_ordered (pop), total_orders_with_product, reorder_count (reo), first_position_count (cart) |
-| 6 | 3. Клиенты — профиль и сегменты | `dim_users` ⟕ `fct_user_segments` (1:1 user_id) | total_orders, total_distinct_products, total_order_items (dim_users); total_items (segments) |
+| 6 | 3. Клиенты — профиль и сегменты | `dim_users` ⟕ `fct_user_segments` (1:1 user_id) | total_orders, total_distinct_products, total_order_items (dim_users; дубль total_items у segments скрыт) |
 | 7 | 3. Клиенты — история заказов | `fct_user_order_history` ⟕ `fct_user_segments` (N:1 user_id, справочник без мер) | items_count, reordered_items_count |
 | 8 | 3. Клиенты — когортное удержание | `fct_user_retention` | orders_count |
 | 9 | 4. Market Basket Analysis | `fct_product_cooccurrence` | co_occurrence_count |
@@ -112,7 +112,7 @@ DataLens интроспектит `pg_catalog`, который читается 
 ID на локальном стенде Rigel (созданы 14.12.2026 **скриптом**): workbook
 `bt021idd8c7it`, connection `p7egmb1m6trq7`; датасеты: `6ovb2ou1m2e8o`,
 `8qxd4uru14t8q`, `2kr7yogrlgi8k`, `k29pg7tqtvyk2`, `8qxebew68hb0q`,
-`4mt90vqph8msm`, `ucjzqocwy2xwc`, `sahxom25rlw8a`, `6ovb21cguab4o`.
+`q8fyt08z1ryw8`, `ucjzqocwy2xwc`, `sahxom25rlw8a`, `6ovb21cguab4o`.
 На MS-01 ID будут другими — скрипт ищет сущности по именам; структура
 датасетов на обоих стендах идентична (создаётся одним кодом).
 
@@ -150,7 +150,7 @@ DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens.py
 
 ## 5. Ограничения и особенности версии v2.9.0
 
-1. **Однокорневая модель** (§3) — проектное решение, а не баг обходится:
+1. **Однокорневая модель** (§3) — проектное решение, а не обход бага:
    мульти-рутовые датасеты в v2.9.0 ломают и Preview (`KeyError` в
    `avatar_tree.expand_required_avatar_ids`), и любые запросы вне корня
    (`UNBOUND_AVATAR`). Код идентичен в main `datalens-backend`. Upstream-issue

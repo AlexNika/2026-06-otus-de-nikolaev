@@ -132,9 +132,11 @@ DATASETS: list[dict] = [
                           "total_order_items"]},
             {"table": "fct_user_segments",
              "join": {"left": 0, "column": "user_id"},
-             "measures": ["total_items"],
              "hidden": ["user_id", "first_order_date", "last_order_date",
-                        "total_orders"]},
+                        "total_orders",
+                        # total_items идентичен dim_users.total_order_items
+                        # (diff=0 на всех 206 209 пользователях, ревью 14.12)
+                        "total_items"]},
         ],
     },
     {
