@@ -55,7 +55,6 @@ DAG: instacart_transform_v2
 from __future__ import annotations
 
 import logging
-import os
 
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.sdk import Param, dag, task, TriggerRule
@@ -74,7 +73,8 @@ from _shared.config import (
     make_default_args,
 )
 from _shared.contract import latest_success_log, reference_counts, resolve_batch_num
-from _shared.dbt import run_dbt, vars_json
+from _shared.dbt import run_dbt, selector_from_env, vars_json
+from _shared.dq import build_dq_context
 from _shared.utils import as_int
 
 logger = logging.getLogger(__name__)
@@ -85,22 +85,29 @@ logger = logging.getLogger(__name__)
 # =====================================================
 
 # Что материализуем.
-DBT_RUN_SELECTOR = os.getenv('DBT_RUN_SELECTOR', 'staging')
+DBT_RUN_SELECTOR = selector_from_env('DBT_RUN_SELECTOR', 'staging')
 
 # Что тестируем.
 # По умолчанию тестируем и staging, и sources.
-# Если нужно быстрее — переопределите через env: DBT_TEST_SELECTOR=staging
+# Если нужно быстрее — переопределите через env:
+#     DBT_TEST_SELECTOR=staging --exclude tag:mart
 # --exclude tag:mart отсекает кросс-слойные mart-тесты (например
 # assert_row_counts_reconciliation ссылается на staging/dds/mart и raw):
 # на этом этапе dds/mart ещё не собраны для текущего батча.
-DBT_TEST_SELECTOR = os.getenv('DBT_TEST_SELECTOR', 'staging source:* --exclude tag:mart')
+DBT_TEST_SELECTOR = selector_from_env(
+    'DBT_TEST_SELECTOR', 'staging source:* --exclude tag:mart'
+)
 
 # Какие источники проверяем на свежесть (dbt source freshness).
 # source:raw охватывает orders и order_products; справочники без freshness
 # в sources.yml пропускаются самим dbt.
-# .env.example оставляет значение пустым: os.getenv вернёт '' (не дефолт),
-# поэтому пустая строка нормализуется к дефолту — DQ-гейт нельзя молча отключить.
-DBT_FRESHNESS_SELECTOR = os.getenv('DBT_FRESHNESS_SELECTOR', '').strip() or 'source:raw'
+# Пустая строка из .env (KEY=) нормализуется к дефолту — DQ-гейт нельзя
+# молча отключить (selector_from_env).
+DBT_FRESHNESS_SELECTOR = selector_from_env('DBT_FRESHNESS_SELECTOR', 'source:raw')
+
+# Отдельный каталог артефактов dbt на DAG: параллельные ручные прогоны
+# разных DAG-ов не перетирают target/run_results.json друг друга.
+DBT_TARGET_PATH = 'target/instacart_transform_v2'
 
 
 default_args = make_default_args()
@@ -193,6 +200,7 @@ def check_source_freshness(contract: dict) -> dict:
         DBT_FRESHNESS_SELECTOR,
         {'batch_num': batch_num},
         require_selector=True,
+        target_path=DBT_TARGET_PATH,
     )
 
 
@@ -200,7 +208,13 @@ def check_source_freshness(contract: dict) -> dict:
 def run_dbt_staging(contract: dict) -> dict:
     """ Запускает dbt run для staging. """
     batch_num = as_int(contract['batch_num'], 'contract.batch_num')
-    return run_dbt('run', DBT_RUN_SELECTOR, {'batch_num': batch_num})
+    return run_dbt(
+        'run',
+        DBT_RUN_SELECTOR,
+        {'batch_num': batch_num},
+        require_selector=True,
+        target_path=DBT_TARGET_PATH,
+    )
 
 
 @task
@@ -229,12 +243,14 @@ def run_dbt_tests(contract: dict, **context) -> dict:
         'test',
         DBT_TEST_SELECTOR,
         {'batch_num': batch_num},
-        dq_context={
-            'dag_id': context['dag_id'],
-            'run_id': context['run_id'],
-            'batch_num': batch_num,
-            'layer': 'staging',
-        },
+        require_selector=True,
+        target_path=DBT_TARGET_PATH,
+        dq_context=build_dq_context(
+            context,
+            batch_num=batch_num,
+            layer='staging',
+            default_dag_id='instacart_transform_v2',
+        ),
     )
 
 

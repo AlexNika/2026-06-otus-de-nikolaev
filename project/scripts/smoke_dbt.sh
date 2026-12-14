@@ -53,9 +53,10 @@ persist_dq_smoke() {
         -e PYTHONPATH=/opt/airflow/plugins \
         airflow-worker python -c "
 import os
+from urllib.parse import quote_plus
 os.environ['AIRFLOW_CONN_DWH_POSTGRES'] = 'postgresql://{}:{}@dwh-postgres:5432/{}'.format(
-    os.environ['INSTACART_DATASOURCE_USERNAME'],
-    os.environ['INSTACART_DATASOURCE_PASSWORD'],
+    quote_plus(os.environ['INSTACART_DATASOURCE_USERNAME']),
+    quote_plus(os.environ['INSTACART_DATASOURCE_PASSWORD']),
     os.environ['INSTACART_DATASOURCE_DBNAME'],
 )
 from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -99,12 +100,14 @@ if $DBT test $DBT_DIRS --select assert_orders_days_since_prior_valid --vars '{"b
     echo "FAIL: assert_orders_days_since_prior_valid пропустил нарушение бизнес-правила"; exit 1
 fi
 persist_dq_smoke smoke_dbt_negative 0 raw
+# Cleanup сразу после персистенции и ДО assert-ов: при падении проверок
+# фикстура не остаётся с нарушением (удобно для ручной отладки smoke-БД).
+$PSQL -d instacart_smoke -c "DELETE FROM raw.orders WHERE order_id = 9999"
 DQ_FAIL=$($PSQL -d instacart_smoke -tAc \
     "SELECT count(*) FROM control.dq_test_results WHERE dag_id = 'smoke_dbt_negative' AND status = 'fail' AND failures >= 1" | tr -d '[:space:]')
 [ "$DQ_FAIL" = "1" ] || { echo "FAIL: FAIL теста не персистился (fail-строк: $DQ_FAIL)"; exit 1; }
 DQ_LATEST=$($PSQL -d instacart_smoke -tAc \
     "SELECT count(*) FROM control.v_dq_latest_failures WHERE dag_id = 'smoke_dbt_negative'" | tr -d '[:space:]')
 [ "$DQ_LATEST" -ge 1 ] || { echo "FAIL: control.v_dq_latest_failures не показывает последнюю ошибку"; exit 1; }
-$PSQL -d instacart_smoke -c "DELETE FROM raw.orders WHERE order_id = 9999"
 
 echo "SMOKE OK: пересоздание, incremental батча 1, full-refresh mart, 4 сегмента, freshness-гейт, персистенция DQ и негативный бизнес-тест прошли на мини-фикстуре"

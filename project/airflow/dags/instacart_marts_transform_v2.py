@@ -120,8 +120,10 @@ from _shared.dbt import (
     load_dag_id_list,
     require_upstream_dag_ids,
     run_dbt,
+    selector_from_env,
     vars_json,
 )
+from _shared.dq import build_dq_context
 from _shared.utils import as_int, optional_int
 
 logger = logging.getLogger(__name__)
@@ -130,22 +132,27 @@ logger = logging.getLogger(__name__)
 # Configuration
 # =====================================================
 
-DBT_MARTS_RUN_SELECTOR = os.getenv(
+# Пустая строка из .env (KEY=) нормализуется к дефолту (selector_from_env) —
+# селектор нельзя молча отключить; require_selector=True в задачах — доп. защита.
+DBT_MARTS_RUN_SELECTOR = selector_from_env(
     'DBT_MARTS_RUN_SELECTOR',
     'tag:mart --exclude tag:mv_heavy',
 )
-DBT_MARTS_TEST_SELECTOR = os.getenv(
+DBT_MARTS_TEST_SELECTOR = selector_from_env(
     'DBT_MARTS_TEST_SELECTOR',
     'tag:mart --exclude tag:mv_heavy',
 )
-DBT_MARTS_FULL_REFRESH_SELECTOR = os.getenv(
+DBT_MARTS_FULL_REFRESH_SELECTOR = selector_from_env(
     'DBT_MARTS_FULL_REFRESH_SELECTOR',
     'tag:mart',
 )
-DBT_MARTS_FULL_REFRESH_TEST_SELECTOR = os.getenv(
+DBT_MARTS_FULL_REFRESH_TEST_SELECTOR = selector_from_env(
     'DBT_MARTS_FULL_REFRESH_TEST_SELECTOR',
     'tag:mart',
 )
+
+# Отдельный каталог артефактов dbt на DAG (защита от гонки параллельных прогонов).
+DBT_TARGET_PATH = 'target/instacart_marts_transform_v2'
 
 # B11: mart-прогон тяжелее staging/dds (dbt test по ~33.8M строк
 # fct_order_items_enriched), поэтому таймаут собственный.
@@ -465,6 +472,7 @@ def run_dbt_marts(contract: dict) -> dict:
         timeout_seconds=DBT_MARTS_TIMEOUT_SECONDS,
         full_refresh=full_refresh,
         require_selector=True,
+        target_path=DBT_TARGET_PATH,
     )
 
 
@@ -492,12 +500,13 @@ def run_dbt_marts_tests(contract: dict, **context) -> dict:
         _dbt_vars(contract),
         timeout_seconds=DBT_MARTS_TIMEOUT_SECONDS,
         require_selector=True,
-        dq_context={
-            'dag_id': context['dag_id'],
-            'run_id': context['run_id'],
-            'batch_num': contract['batch_num'],
-            'layer': 'mart',
-        },
+        target_path=DBT_TARGET_PATH,
+        dq_context=build_dq_context(
+            context,
+            batch_num=contract['batch_num'],
+            layer='mart',
+            default_dag_id='instacart_marts_transform_v2',
+        ),
     )
 
 

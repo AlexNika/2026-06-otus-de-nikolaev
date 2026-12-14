@@ -40,6 +40,17 @@ def vars_json(dbt_vars: dict) -> str:
     return json.dumps(dbt_vars)
 
 
+def selector_from_env(env_name: str, default: str) -> str:
+    """Селектор dbt из env; пустая строка/пробелы → дефолт кода.
+
+    docker compose с env_file экспортирует `KEY=` как пустую строку, поэтому
+    os.getenv(name, default) вернул бы '' — пустой селектор молча отключал бы
+    прогон/тесты (или ронял CLI на `--select --vars`). Нормализация симметрична
+    DBT_FRESHNESS_SELECTOR: селектор нельзя молча отключить пустым .env.
+    """
+    return os.getenv(env_name, '').strip() or default
+
+
 def load_dag_id_list(env_name: str) -> tuple[str, ...]:
     """Список dag_id из env: split(',') → strip() → отбросить пустые."""
     return tuple(
@@ -109,6 +120,7 @@ def run_dbt(
         full_refresh: bool = False,
         require_selector: bool = False,
         dq_context: dict | None = None,
+        target_path: str | None = None,
 ) -> dict:
     """
     Запускает dbt-команду в контейнере Airflow worker.
@@ -123,6 +135,12 @@ def run_dbt(
     после завершения процесса результаты каждого теста персистятся в
     control.dq_test_results (_shared/dq.py) ДО проверки returncode, чтобы
     провалы тестов (exit 1) тоже попадали в историю DQ.
+
+    target_path — отдельный каталог артефактов dbt относительно project-dir
+    (например 'target/<dag_id>'): параллельные ручные прогоны разных DAG-ов
+    не перетирают run_results.json/manifest.json друг друга. Постоянный путь
+    на DAG (не временный каталог) сохраняет partial parsing между его
+    запусками. Персистенция DQ читает артефакты из того же каталога.
     """
     if not os.path.isdir(DBT_PROJECT_DIR):
         raise FileNotFoundError(f'DBT project directory not found: {DBT_PROJECT_DIR}')
@@ -153,6 +171,11 @@ def run_dbt(
 
     if DBT_THREADS > 0:
         cmd += ['--threads', str(DBT_THREADS)]
+
+    # Отдельный каталог артефактов на DAG — защита от гонки параллельных
+    # ручных прогонов разных DAG-ов за общий target/run_results.json.
+    if target_path:
+        cmd += ['--target-path', target_path]
 
     env = os.environ.copy()
     env['DBT_PROFILES_DIR'] = DBT_PROFILES_DIR
@@ -200,6 +223,7 @@ def run_dbt(
                 batch_num=dq_context.get('batch_num'),
                 default_layer=str(dq_context['layer']),
                 min_mtime=started_wall,
+                target_subdir=target_path or 'target',
             )
         except Exception:
             logger.exception(

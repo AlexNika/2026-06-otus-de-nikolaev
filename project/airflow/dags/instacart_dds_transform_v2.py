@@ -87,8 +87,10 @@ from _shared.dbt import (
     load_dag_id_list,
     require_upstream_dag_ids,
     run_dbt,
+    selector_from_env,
     vars_json,
 )
+from _shared.dq import build_dq_context
 from _shared.utils import as_int, optional_int
 
 logger = logging.getLogger(__name__)
@@ -99,13 +101,17 @@ logger = logging.getLogger(__name__)
 # =====================================================
 
 # Что материализуем (staging-вьюхи пересоздаются вместе с DDS).
-DBT_DDS_RUN_SELECTOR = os.getenv('DBT_DDS_RUN_SELECTOR', 'staging dds')
+DBT_DDS_RUN_SELECTOR = selector_from_env('DBT_DDS_RUN_SELECTOR', 'staging dds')
 
 # Что тестируем: только DDS-модели и DDS-тесты.
 # `--exclude tag:mart` обязателен для чистой БД: сингулярные тесты слоя mart
 # (например assert_fct_orders_enriched_matches_dds) ссылаются на dds-таблицы
 # и иначе подтягиваются селектором `dds` до первого прогона mart-DAG.
-DBT_DDS_TEST_SELECTOR = os.getenv('DBT_DDS_TEST_SELECTOR', 'dds --exclude tag:mart')
+# Пустая строка из .env (KEY=) нормализуется к дефолту (selector_from_env).
+DBT_DDS_TEST_SELECTOR = selector_from_env('DBT_DDS_TEST_SELECTOR', 'dds --exclude tag:mart')
+
+# Отдельный каталог артефактов dbt на DAG (защита от гонки параллельных прогонов).
+DBT_TARGET_PATH = 'target/instacart_dds_transform_v2'
 
 # Единственный источник — project/.env (DDS_UPSTREAM_DAG_IDS).
 # Дефолта в коде НЕТ намеренно: переименование upstream-DAG не должно
@@ -268,7 +274,13 @@ def check_staging_contract(**context) -> dict:
 @task
 def run_dbt_dds(contract: dict) -> dict:
     """ Запускает dbt run для DDS (вместе со staging-вьюхами). """
-    return run_dbt('run', DBT_DDS_RUN_SELECTOR, _dbt_vars(contract))
+    return run_dbt(
+        'run',
+        DBT_DDS_RUN_SELECTOR,
+        _dbt_vars(contract),
+        require_selector=True,
+        target_path=DBT_TARGET_PATH,
+    )
 
 
 @task
@@ -278,12 +290,14 @@ def run_dbt_tests(contract: dict, **context) -> dict:
         'test',
         DBT_DDS_TEST_SELECTOR,
         _dbt_vars(contract),
-        dq_context={
-            'dag_id': context['dag_id'],
-            'run_id': context['run_id'],
-            'batch_num': as_int(contract['batch_num'], 'contract.batch_num'),
-            'layer': 'dds',
-        },
+        require_selector=True,
+        target_path=DBT_TARGET_PATH,
+        dq_context=build_dq_context(
+            context,
+            batch_num=as_int(contract['batch_num'], 'contract.batch_num'),
+            layer='dds',
+            default_dag_id='instacart_dds_transform_v2',
+        ),
     )
 
 

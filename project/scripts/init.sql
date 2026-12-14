@@ -111,13 +111,15 @@ CREATE TABLE IF NOT EXISTS control.dq_test_results (
     test_name          TEXT NOT NULL,
     model_name         TEXT,
     status             TEXT NOT NULL CHECK (status IN ('pass', 'fail', 'warn', 'error', 'skipped')),
-    failures           INTEGER,               -- число проваленных строк (fail/warn); NULL для pass/error/skipped
+    failures           INTEGER,               -- число проваленных строк: fail/warn — count, pass — 0, error/skipped — NULL
     execution_time_sec NUMERIC(10, 3),
     checked_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS idx_dq_test_results_dag_run ON control.dq_test_results (dag_id, run_id);
 CREATE INDEX IF NOT EXISTS idx_dq_test_results_layer_checked ON control.dq_test_results (layer, checked_at);
+-- Под ORDER BY dag_id, checked_at DESC, id DESC в control.v_dq_latest_failures.
+CREATE INDEX IF NOT EXISTS idx_dq_test_results_dag_checked ON control.dq_test_results (dag_id, checked_at DESC, id DESC);
 
 -- Витрина качества данных для Grafana / технического экрана DataLens:
 -- pass rate по слоям и история прогонов (зерно: прогон DAG × слой).
