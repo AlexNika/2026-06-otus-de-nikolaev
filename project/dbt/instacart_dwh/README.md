@@ -177,10 +177,42 @@ dbt source freshness --select source:raw                            # batch_num=
 **Артефакт якорной даты**: последний день (`order_anchor_date`, 2026-01-15) содержит ~40x заказов против соседних (209 701 против ~4 800) и 100% базы активных пользователей — ожидаемый пик на графиках Executive Overview, не аномалия данных.
 Как пользоваться: KPI-карточки и динамика заказов/корзины по дням и неделям в DataLens; фильтры «будни vs выходные» (`is_weekend`), агрегация по `week_start`/`month`.
 
-### Сингулярные тесты (`tests/mart/`)
+### Сингулярные тесты: бизнес-правила и reconciliation (DQ)
+
+Кросс-слойные тесты (ссылающиеся на несколько слоёв) обязательно помечаются тегом `mart` и исключаются из селекторов transform/dds DAG-ов (`--exclude tag:mart`) — иначе они подтягиваются косвенной селекцией до сборки dds/mart. Тесты только на raw-источниках (`tests/raw/`) подхватываются селектором `source:*` DAG-а `instacart_transform_v2`.
+
+**`tests/raw/` — бизнес-правила сырого слоя (TODO 2.3):**
+
+- `assert_orders_days_since_prior_valid` — `days_since_prior_order` строго `NULL` для первого заказа пользователя (`order_number = 1`) и `NOT NULL` в диапазоне `0..30` для последующих (Instacart ограничивает интервал 30 днями); битый `order_number` (`NULL` или `< 1`) — тоже нарушение (в raw для `order_number` нет not_null/range-тестов).
+- `assert_no_empty_orders` — каждый заказ `raw.orders` имеет хотя бы одну строку в `raw.order_products` («пустых» заказов нет; `eval_set='test'` отфильтрован ещё в `data_preparation.py` именно из-за отсутствия `order_products`). При `batch_num >= 0` фильтруются только заказы батча, позиции намеренно без фильтра — заказ с позициями в чужом батче будет пойман (скан по батч-индексам вместо полного anti-join 3.35M × 33.8M на каждом батче).
+
+**`tests/mart/` — инварианты и reconciliation:**
 
 - `assert_one_batch_per_user` — все заказы пользователя в одном батче (условие корректности incremental-стратегии mart).
 - `assert_dense_order_number_per_user` — нумерация заказов пользователя плотная, с 1 (валидирует `cumulative_orders = order_number`).
 - `assert_fct_orders_enriched_matches_dds` — mart-факт заказов не теряет/не дублирует строки относительно dds.
 - `assert_fct_daily_orders_kpi_matches_enriched` — сумма `orders_count`/`total_items` дневных KPI сходится с `fct_orders_enriched`.
 - `assert_fct_user_segments_matches_users` — сегментация покрывает ровно текущий срез SCD2, `total_orders` совпадает с измерением.
+- `assert_row_counts_reconciliation` — число строк сходится по цепочкам `raw → staging → dds → mart` отдельно для заказов (`orders → stg_orders → fct_orders → fct_orders_enriched`) и позиций (`order_products → stg_order_products → fct_order_items → fct_order_items_enriched`); `raw_rows = 0` — fail-closed на пустых данных. При `batch_num >= 0` сверка побатчевая (сканы по батч-индексам; `stg_orders` ожидаемо сканирует raw целиком — фильтр не проталкивается сквозь оконную функцию), `batch_num = -1` — целые слои.
+- `assert_global_reorder_rate_valid` — глобальный взвешенный `reorder_rate` по всем корзинам в `0..1` + cross-check агрегатов `fct_order_items_enriched` и `fct_orders_enriched` (позиции и заказы не могут расходиться).
+- `assert_user_retention_cohorts_valid` — `cohort_size > 0`, `active_users <= cohort_size`, `orders_count >= active_users` (счётчики до округления `retention_rate`).
+- `assert_cooccurrence_lift_consistent` (тег `mv_heavy` — только full-refresh/nightly) — тождество Association Rules `lift = confidence_a_to_b * confidence_b_to_a / support` в замкнутой форме `|lift·s − ca·cb| ≤ δ·s + ε·(lift+ca+cb) + 3δε + 3ε²` (ε = 5e-7, δ = 5e-5 — ошибки округления; без деления на малый support, строгая граница для любых s > 0; NULL-колонки не проходят молча). Диапазоны `lift > 0`, `support/confidence 0..1` уже проверяются generic-тестами. Проверено на полной БД: 600 388 пар, violations = 0.
+
+---
+
+## Персистенция результатов DQ (`control.dq_test_results`)
+
+История результатов каждого dbt-теста каждого прогона (TODO 2.4) — для Grafana и технического экрана DataLens:
+
+- **Таблица `control.dq_test_results`** (`scripts/init.sql`): `dag_id`, `run_id`, `batch_num`, `layer` (`raw`/`staging`/`dds`/`mart`), `test_name`, `model_name` (привязанная модель/источник; `NULL` у кросс-слойных тестов), `status` (`pass`/`fail`/`warn`/`error`/`skipped`), `failures` (число проваленных строк), `execution_time_sec`, `checked_at`.
+- **Механизм**: `_shared/dq.py` парсит `run_results.json` (+ `manifest.json` для имён/тегов/привязки) сразу после завершения `dbt test` в `run_dbt` — **до** проверки returncode, поэтому провалы тестов (exit 1) тоже попадают в историю. Слой классифицируется по тегам теста → слою единственного родителя → дефолту DAG-а; `model_name` у generic source-тестов (включая relationships с двумя родителями) извлекается из `test_metadata.kwargs.model`. Персистенция покрывает только `dbt test`/`build`: `dbt source freshness` — отдельный DQ-гейт (артефакт `sources.json`, статус в `control.dbt_runs`), в `control.dq_test_results` он не пишется.
+- **Артефакты на DAG**: каждый transform-DAG запускает dbt с `--target-path target/<dag_id>` — параллельные ручные прогоны разных DAG-ов не перетирают `run_results.json`/`manifest.json` друг друга; постоянный путь на DAG сохраняет partial parsing между его запусками.
+- **Защита от устаревшего артефакта**: если dbt упал до записи результатов, предыдущий `run_results.json` не персистится — свежесть определяется по `metadata.generated_at` (часы dbt-процесса, без усечения mtime на bind-mount/WSL2), fallback — mtime с допуском 1 с. Строки предыдущей успешной попытки при таком падении ретрая сохраняются в истории (диагностика не теряется).
+- **Идемпотентность**: `DELETE` по `(dag_id, run_id)` + `INSERT` в одной транзакции — ретрай задачи Airflow не плодит дубликаты.
+- **Best-effort**: ошибка персистенции логируется, но не маскирует результат dbt (гейт качества — returncode `dbt test`, а не запись истории).
+- **Селекторы**: все `DBT_*_SELECTOR` нормализуются (`selector_from_env`: пустое `KEY=` из `.env` → дефолт кода) и защищены `require_selector=True` — пустой `.env` не может молча отключить прогон/тесты/DQ-гейт.
+- **Витрины** (`scripts/init.sql`):
+  - `control.v_dq_summary` — pass rate по слоям и история прогонов (зерно: прогон DAG × слой): `tests_total/passed/failed/warned/error/skipped`, `pass_rate`, `first/last_checked_at`;
+  - `control.v_dq_latest_failures` — `fail`/`warn`/`error`-строки самого свежего прогона каждого DAG (последние ошибки).
+
+Smoke-контур (`scripts/smoke_dbt.sh`) проверяет оба пути: позитивный (все тесты `pass`, `pass_rate = 1` в `v_dq_summary`) и негативный (нарушение бизнес-правила `days_since_prior_order` ловится тестом и персистится со `status = 'fail'`, попадая в `v_dq_latest_failures`).

@@ -96,5 +96,79 @@ CREATE TABLE IF NOT EXISTS control.dbt_runs (
 CREATE INDEX IF NOT EXISTS idx_dbt_runs_dag_run ON control.dbt_runs (dag_id, run_id);
 CREATE INDEX IF NOT EXISTS idx_dbt_runs_batch ON control.dbt_runs (batch_num);
 
+-- История результатов DQ-тестов (TODO 2.4): по одному ряду на каждый dbt-тест
+-- каждого прогона. Пишется из _shared/dq.py парсингом target/run_results.json
+-- после dbt test (идемпотентно: DELETE по (dag_id, run_id) + INSERT в одной
+-- транзакции — ретрай задачи не плодит дубликаты).
+-- layer: raw (source-тесты) | staging | dds | mart — классификация по тегам
+-- теста / схеме привязанной модели; model_name NULL у кросс-слойных тестов.
+CREATE TABLE IF NOT EXISTS control.dq_test_results (
+    id                 BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    dag_id             TEXT NOT NULL,
+    run_id             TEXT NOT NULL,
+    batch_num          INTEGER,
+    layer              TEXT NOT NULL,
+    test_name          TEXT NOT NULL,
+    model_name         TEXT,
+    status             TEXT NOT NULL CHECK (status IN ('pass', 'fail', 'warn', 'error', 'skipped')),
+    failures           INTEGER,               -- число проваленных строк: fail/warn — count, pass — 0, error/skipped — NULL
+    execution_time_sec NUMERIC(10, 3),
+    checked_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_dq_test_results_dag_run ON control.dq_test_results (dag_id, run_id);
+CREATE INDEX IF NOT EXISTS idx_dq_test_results_layer_checked ON control.dq_test_results (layer, checked_at);
+-- Под ORDER BY dag_id, checked_at DESC, id DESC в control.v_dq_latest_failures.
+CREATE INDEX IF NOT EXISTS idx_dq_test_results_dag_checked ON control.dq_test_results (dag_id, checked_at DESC, id DESC);
+
+-- Витрина качества данных для Grafana / технического экрана DataLens:
+-- pass rate по слоям и история прогонов (зерно: прогон DAG × слой).
+CREATE OR REPLACE VIEW control.v_dq_summary AS
+SELECT
+    dag_id,
+    run_id,
+    batch_num,
+    layer,
+    count(*)                                        AS tests_total,
+    count(*) FILTER (WHERE status = 'pass')         AS tests_passed,
+    count(*) FILTER (WHERE status = 'fail')         AS tests_failed,
+    count(*) FILTER (WHERE status = 'warn')         AS tests_warned,
+    count(*) FILTER (WHERE status = 'error')        AS tests_error,
+    count(*) FILTER (WHERE status = 'skipped')      AS tests_skipped,
+    round(
+        count(*) FILTER (WHERE status = 'pass')::numeric / nullif(count(*), 0),
+        4
+    )                                               AS pass_rate,
+    min(checked_at)                                 AS first_checked_at,
+    max(checked_at)                                 AS last_checked_at
+FROM control.dq_test_results
+GROUP BY dag_id, run_id, batch_num, layer;
+
+-- Последние ошибки: fail/warn/error-строки самого свежего прогона каждого DAG.
+CREATE OR REPLACE VIEW control.v_dq_latest_failures AS
+WITH latest_run AS (
+    SELECT DISTINCT ON (dag_id)
+        dag_id,
+        run_id
+    FROM control.dq_test_results
+    ORDER BY dag_id, checked_at DESC, id DESC
+)
+SELECT
+    d.dag_id,
+    d.run_id,
+    d.batch_num,
+    d.layer,
+    d.test_name,
+    d.model_name,
+    d.status,
+    d.failures,
+    d.execution_time_sec,
+    d.checked_at
+FROM control.dq_test_results d
+JOIN latest_run l
+    ON d.dag_id = l.dag_id
+   AND d.run_id = l.run_id
+WHERE d.status IN ('fail', 'warn', 'error');
+
 -- Detail Data Store schema for dbt dds layer
 CREATE SCHEMA IF NOT EXISTS dds;

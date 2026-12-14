@@ -8,6 +8,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import time
 
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 
@@ -17,7 +18,9 @@ from _shared.config import (
     DBT_PROJECT_DIR,
     DBT_THREADS,
     DBT_TIMEOUT_SECONDS,
+    POSTGRES_CONN_ID,
 )
+from _shared.dq import persist_dq_results
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +38,17 @@ UPSTREAM_DBT_RUN_SQL = """
 def vars_json(dbt_vars: dict) -> str:
     """Строка --vars для dbt (одна и та же в run_dbt и в аудите dbt_command)."""
     return json.dumps(dbt_vars)
+
+
+def selector_from_env(env_name: str, default: str) -> str:
+    """Селектор dbt из env; пустая строка/пробелы → дефолт кода.
+
+    docker compose с env_file экспортирует `KEY=` как пустую строку, поэтому
+    os.getenv(name, default) вернул бы '' — пустой селектор молча отключал бы
+    прогон/тесты (или ронял CLI на `--select --vars`). Нормализация симметрична
+    DBT_FRESHNESS_SELECTOR: селектор нельзя молча отключить пустым .env.
+    """
+    return os.getenv(env_name, '').strip() or default
 
 
 def load_dag_id_list(env_name: str) -> tuple[str, ...]:
@@ -105,6 +119,8 @@ def run_dbt(
         timeout_seconds: int = DBT_TIMEOUT_SECONDS,
         full_refresh: bool = False,
         require_selector: bool = False,
+        dq_context: dict | None = None,
+        target_path: str | None = None,
 ) -> dict:
     """
     Запускает dbt-команду в контейнере Airflow worker.
@@ -114,6 +130,17 @@ def run_dbt(
     - логировать stdout/stderr;
     - корректно падать при ошибке;
     - передавать --vars без shell-эскейпинга.
+
+    dq_context (для dbt test/build): {'dag_id', 'run_id', 'batch_num', 'layer'} —
+    после завершения процесса результаты каждого теста персистятся в
+    control.dq_test_results (_shared/dq.py) ДО проверки returncode, чтобы
+    провалы тестов (exit 1) тоже попадали в историю DQ.
+
+    target_path — отдельный каталог артефактов dbt относительно project-dir
+    (например 'target/<dag_id>'): параллельные ручные прогоны разных DAG-ов
+    не перетирают run_results.json/manifest.json друг друга. Постоянный путь
+    на DAG (не временный каталог) сохраняет partial parsing между его
+    запусками. Персистенция DQ читает артефакты из того же каталога.
     """
     if not os.path.isdir(DBT_PROJECT_DIR):
         raise FileNotFoundError(f'DBT project directory not found: {DBT_PROJECT_DIR}')
@@ -145,12 +172,21 @@ def run_dbt(
     if DBT_THREADS > 0:
         cmd += ['--threads', str(DBT_THREADS)]
 
+    # Отдельный каталог артефактов на DAG — защита от гонки параллельных
+    # ручных прогонов разных DAG-ов за общий target/run_results.json.
+    if target_path:
+        cmd += ['--target-path', target_path]
+
     env = os.environ.copy()
     env['DBT_PROFILES_DIR'] = DBT_PROFILES_DIR
     env.setdefault('DBT_USE_COLORS', '0')
     env.setdefault('DBT_SEND_ANONYMOUS_USAGE_STATS', '0')
 
     logger.info('Executing: %s', ' '.join(cmd))
+
+    # Unix-время старта: run_results.json старше него — артефакт прошлого
+    # прогона (dbt упал до записи), такие результаты не персистим.
+    started_wall = time.time()
 
     try:
         completed = subprocess.run(
@@ -173,6 +209,28 @@ def run_dbt(
 
     if completed.stderr:
         logger.info('dbt stderr:\n%s', _tail(completed.stderr))
+
+    # Персистенция DQ (TODO 2.4) — до проверки returncode: провалы тестов
+    # (exit 1) обязаны попасть в control.dq_test_results. Best-effort: ошибка
+    # персистенции логируется, но не маскирует результат dbt (гейт качества —
+    # returncode dbt test, а не запись истории).
+    if dq_context is not None:
+        try:
+            persist_dq_results(
+                PostgresHook(postgres_conn_id=POSTGRES_CONN_ID),
+                dag_id=str(dq_context['dag_id']),
+                run_id=str(dq_context['run_id']),
+                batch_num=dq_context.get('batch_num'),
+                default_layer=str(dq_context['layer']),
+                min_mtime=started_wall,
+                target_subdir=target_path or 'target',
+            )
+        except Exception:
+            logger.exception(
+                'Failed to persist DQ results to control.dq_test_results '
+                '(dag_id=%s, run_id=%s)',
+                dq_context.get('dag_id'), dq_context.get('run_id'),
+            )
 
     if completed.returncode != 0:
         raise RuntimeError(
