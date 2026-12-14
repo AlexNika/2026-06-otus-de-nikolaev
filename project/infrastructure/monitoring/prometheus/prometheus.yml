@@ -1,0 +1,48 @@
+# Prometheus scrape-конфиг (TODO 3.1).
+# Правила алертинга (rule_files) добавляются в TODO 3.3 — отдельная сессия;
+# после добавления достаточно POST /-/reload (--web.enable-lifecycle включён).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # DWH: системные метрики PostgreSQL + custom SQL по raw.load_log,
+  # control.dbt_runs, control.dq_test_results (queries.yaml postgres-exporter).
+  # 30s: custom-запросы выполняются на каждом скрейпе, контрольные таблицы малы.
+  - job_name: postgres
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  # MinIO: встроенные endpoint'ы; MINIO_PROMETHEUS_AUTH_TYPE=public (локальный стенд).
+  - job_name: minio-cluster
+    metrics_path: /minio/v2/metrics/cluster
+    static_configs:
+      - targets: ["s3minio:9000"]
+
+  - job_name: minio-bucket
+    metrics_path: /minio/v2/metrics/bucket
+    static_configs:
+      - targets: ["s3minio:9000"]
+
+  # Airflow: метрики scheduler/executor/dagrun/task через statsd-exporter
+  # (маппинг имён в monitoring/statsd-exporter/mappings.yml).
+  - job_name: airflow-statsd
+    static_configs:
+      - targets: ["statsd-exporter:9102"]
+
+  # CPU/RAM контейнеров Docker; порт 8080 только внутри сети compose.
+  # keep только контейнеры проекта: на MS-01 рядом живут combine-* —
+  # их серии не должны копиться в TSDB (фильтр на скрейпе, а не только в Grafana).
+  # /? — на части версий Docker/containerd name приходит с ведущим слэшем.
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+    metric_relabel_configs:
+      - source_labels: [name]
+        regex: "/?(dwh-postgres|s3minio|instacart-.*)"
+        action: keep

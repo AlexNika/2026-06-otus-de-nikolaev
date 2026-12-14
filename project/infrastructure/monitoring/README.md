@@ -1,0 +1,174 @@
+# Мониторинг: Prometheus + Grafana (TODO 3.1–3.2)
+
+Наблюдаемость инфраструктуры, DWH, ETL-пайплайнов и качества данных.
+Правила алертинга — TODO 3.3 (отдельная сессия); этот README фиксирует контракт
+имён метрик, на который они будут опираться.
+
+## Состав и запуск
+
+| Сервис | Образ | Порт на хосте | Профиль |
+|---|---|---|---|
+| Prometheus | `prom/prometheus:v3.5.0` | `9090` (`PROMETHEUS_PORT`) | `monitoring` |
+| Grafana | `grafana/grafana:12.1.0` | `3000` (`GRAFANA_PORT`) | `monitoring` |
+| postgres-exporter | `prometheuscommunity/postgres-exporter:v0.17.1` | — (внутри сети) | `monitoring` |
+| statsd-exporter | `prom/statsd-exporter:v0.28.0` | `127.0.0.1:9125/udp` | **без профиля** |
+| cAdvisor | `gcr.io/cadvisor/cadvisor:v0.52.1` | — (8080 внутри сети) | `monitoring` |
+
+```bash
+cd project/infrastructure
+docker compose --profile monitoring up -d     # базовый стек + мониторинг
+```
+
+- **statsd-exporter поднимается всегда** (без профиля): Airflow отправляет метрики
+  постоянно (`AIRFLOW__METRICS__STATSD_ON=true`), а резолв DNS в StatsClient
+  одноразовый — при недоступном приёмнике Airflow молча деградирует до
+  `NoStatsLogger` до рестарта. Поэтому Airflow ждёт `service_healthy` приёмника
+  (healthcheck `wget :9102/metrics`), а не просто `service_started`.
+- Grafana: `admin` / `GRAFANA_ADMIN_PASSWORD` (дефолт `admin`); включён анонимный
+  **Viewer** (локальный стенд, read-only дашборды). datasource и дашборды
+  provisioning'ом из `monitoring/grafana/provisioning/` — всё «из коробки».
+- Prometheus: retention 15d, `--web.enable-lifecycle` (reload конфига через
+  `POST /-/reload` — понадобится для правил алертинга 3.3).
+- MinIO: `MINIO_PROMETHEUS_AUTH_TYPE=public` в `docker-compose-s3minio.yaml`
+  (локальный стенд), скрейпятся `/minio/v2/metrics/cluster` и `/minio/v2/metrics/bucket`.
+
+## Источники метрик
+
+### postgres-exporter: системные + custom SQL
+
+Системные коллекторы (`pg_stat_database`, `pg_stat_activity`, `pg_locks`,
+`pg_stat_bgwriter`, `pg_stat_user_tables`, `pg_settings_*`) — для Infrastructure Health.
+Custom queries (`monitoring/postgres-exporter/queries.yaml`, флаг
+`--extend.query-path`, в v0.17.1 помечен DEPRECATED, но иного механизма нет):
+
+| Метрика (префикс `instacart_`) | Источник | Назначение |
+|---|---|---|
+| `db_size_size_bytes{datname}` | `pg_database_size` | размер БД |
+| `schema_size_size_bytes{schema}` | `pg_class`/`pg_namespace` | размеры схем raw/staging/dds/mart/control |
+| `table_stats_{rows_estimate,size_bytes}{schema,table_name}` | `pg_class` LEFT JOIN `pg_stat_user_tables` | объёмы слоёв включая MV: `n_live_tup` если >0, иначе `pg_class.reltuples` (без COUNT(*) по 33.8M) |
+| `load_last_{success,duration_seconds,orders_loaded,order_products_loaded,age_seconds}{operation,batch_num,status}` | `raw.load_log`, DISTINCT ON (operation) | последняя загрузка/справочники |
+| `load_batch_last_{duration_seconds,orders_loaded,order_products_loaded,finished_ts}{batch_num,status}` | `raw.load_log`, DISTINCT ON (batch_num) | последняя попытка каждого батча |
+| `batches_loaded_{loaded_count,max_batch_num}` | `raw.load_log` | прогресс по 30 батчам |
+| `load_failures_24h_failures` | `raw.load_log` | провалы загрузок за 24 ч |
+| `dbt_last_run_{success,duration_seconds,age_seconds}{dag_id,run_id,status,batch_num}` | `control.dbt_runs`, DISTINCT ON (dag_id) | последний прогон каждого DAG |
+| `dbt_run_history_{success,duration_seconds,finished_ts}{dag_id,run_id,status,batch_num}` | `control.dbt_runs`, DISTINCT ON (dag_id, run_id), LIMIT 50 | история прогонов |
+| `dbt_failures_24h_failures{dag_id}` | `control.dbt_runs` | провалы dbt за 24 ч |
+| `dq_latest_{tests_total,tests_passed,tests_failed,tests_warned,tests_error,pass_rate,age_seconds}{dag_id,layer,batch_num}` | `control.v_dq_summary`, DISTINCT ON (dag_id, layer) | pass rate последних прогонов |
+| `dq_failures_latest_{failures,execution_time_sec,age_seconds}{dag_id,layer,test_name,model_name,status,batch_num}` | `control.v_dq_latest_failures` | провалы последнего прогона |
+| `dq_history_{pass_rate,tests_total,tests_failed,checked_ts}{dag_id,layer,batch_num,run_id}` | `control.v_dq_summary`, LIMIT 50 | история pass rate |
+
+Контракты, важные для алертинга (3.3) и дашбордов:
+- **DISTINCT ON обязателен**: повторные загрузки одного батча / ретраи аудит-задачи
+  иначе плодят ряды с одинаковыми лейблами → postgres-exporter отдаёт HTTP 500
+  («collected before with the same name and label values»).
+- Запросы с `GROUP BY`/фильтром по нарушениям (`dbt_failures_24h`,
+  `dq_failures_latest`) **не возвращают строк, когда нарушений нет** — метрика
+  отсутствует. В PromQL использовать `sum(...) or vector(0)` / `absent()`.
+- `load_last_success{operation="load_reference"}` = 0 при `status="skipped"` —
+  это нормальный идемпотентный пропуск справочников, не авария.
+- `n_live_tup` обнуляется после нечистого останова PostgreSQL 15+ (статистика в
+  shared memory), поэтому `table_stats` берёт fallback `pg_class.reltuples`
+  (персистится в каталоге и переживает crash); `ANALYZE` (dbt post_hook) уточняет
+  обе оценки. `reltuples = -1` (never analyzed) clamp'ится в 0.
+- **Таймзона**: `raw.load_log.started_at/finished_at` — `TIMESTAMP` naive UTC;
+  все вычисления с ними в queries.yaml идут через `AT TIME ZONE 'UTC'` и не
+  зависят от `TimeZone` БД/сессии. `control.*` — `TIMESTAMPTZ`, конвертация не нужна.
+- **MinIO**: `minio_s3_requests_total{api}` — настоящий counter (rate корректен);
+  `minio_s3_requests_incoming_total` и `waiting_total` — gauge мгновенной очереди,
+  rate() по ним даёт артефакты counter-reset. На дашборде waiting вынесен на
+  правую ось в штуках.
+- **Единицы**: размеры — unit `bytes` (IEC, GiB/MiB) консистентно во всех панелях.
+
+### Airflow → statsd-exporter
+
+`AIRFLOW__METRICS__STATSD_ON=true`, host `statsd-exporter:9125`, prefix `airflow`,
+allow-list `scheduler,executor,dagrun,dag,ti,pool,triggerer`
+(дефолт Airflow уже `scheduler,executor,dagrun` — расширен для дашборда).
+Маппинг (`monitoring/statsd-exporter/mappings.yml`) выносит `dag_id`/`task_id`/
+`state` в лейблы: `airflow_ti_finish_total`, `airflow_task_duration_seconds`,
+`airflow_dagrun_duration_seconds`, `airflow_executor`, `airflow_pool_slots`,
+`airflow_scheduler_tasks`; прочее — дефолтным именем (`airflow_scheduler_heartbeat`,
+`airflow_dag_processor_heartbeat`, `airflow_dag_processing_import_errors`).
+Маппинги длительностей задач и пулов — `match_type: regex` (glob с двумя `*`
+подряд давал backtracking warnings в логах).
+Таймеры Airflow 3 приходят в мс, **statsd-exporter сам конвертирует в секунды**
+(`_sum`/`_count` в секундах, делить на 1000 в PromQL не нужно).
+Нюанс: `rate()` счётчика, первый sample которого уже содержит событие, равен 0 —
+панели длительностей/частот заполняются начиная со следующего прогона DAG.
+
+### cAdvisor — ограничение Docker Desktop
+
+На Rigel (Docker Desktop, containerd snapshotter) нет `overlayfs/layerdb`,
+cAdvisor не может создать контейнеры и отдаёт только root cgroup — панели
+«Контейнеры Docker» пустые. На MS-01 (Ubuntu, overlay2) работают полностью.
+Фильтр `name=~"/?(dwh-postgres|s3minio|instacart-.*)"` действует **на скрейпе**
+(`metric_relabel_configs: keep` в prometheus.yml) — серии соседних проектов
+MS-01 (`combine-*`) не копятся в TSDB; в Grafana тот же фильтр в панелях.
+`--store_container_labels=false` снижает кардинальность (container_label_* не используются).
+
+## Дашборды (TODO 3.2)
+
+JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновляет их каждые
+30 с (`allowUiUpdates: true` — правки в UI не перезаписывают файлы; изменения
+фиксировать экспортом JSON обратно в репозиторий).
+
+1. **`dwh_pipeline_observability.json`** (uid `instacart-dwh-pipeline`, home):
+   загрузка батчей (прогресс 30, длительности, объёмы, провалы), прогоны dbt
+   (последний прогон каждого DAG, staleness, история 50), DQ (pass rate по
+   DAG×слой, счётчики fail+error/warn, таблица провалов, таблица истории
+   pass rate), объёмы БД/схем/таблиц.
+   Range-панели агрегированы (`min by (dag_id)` staleness, `avg by (dag_id, layer)`
+   pass rate): смена `run_id`/`batch_num` в лейблах gauge-метрик не рвёт линии
+   и не дублирует легенду; instant-панели и алерты 3.3 работают с сырыми лейблами.
+2. **`infrastructure_health.json`** (uid `instacart-infra-health`): доступность
+   таргетов, PostgreSQL (соединения, cache hit, блокировки, checkpoints,
+   deadlocks, temp bytes, буферы), MinIO (здоровье, бакет, запросы, трафик,
+   ёмкость), Airflow (heartbeats, import errors, executor/pool slots, частоты и
+   длительности задач/DagRun), контейнеры (cAdvisor).
+
+Технические колонки Prometheus (`__name__`, `instance`, `job`, `server`)
+исключаются transformation'ом `organize` **до** `merge`: иначе `merge` не
+склеивает ряды разных запросов (ключ соединения включает `__name__`).
+
+## Верификация (Rigel, 14.12)
+
+- `docker compose config --quiet` — base / `--profile monitoring` / +datalens: OK.
+- Все 6 scrape-таргетов UP; 82 уникальных PromQL-выражения панелей проверены
+  instant-запросами к Prometheus: 0 ошибок, пустые только легитимные
+  (нет DQ-провалов; cAdvisor на Docker Desktop).
+- Сквозной прогон `instacart_transform_v2` (batch 0): freshness warn-путь пройден,
+  58 DQ-тестов записаны в `control.dq_test_results` (pass_rate=1), аудит в
+  `control.dbt_runs`; метрики задач/DagRun видны в Prometheus.
+- Маппинг statsd проверен синтетической UDP-инжекцией и реальным прогоном.
+- Рендер обоих дашбордов проверен в браузере (Grafana 12.1.0).
+
+## Деплой на MS-01 после merge
+
+По правилу AGENTS.md все команды compose на MS-01 — строго с
+`-f /opt/instacart-dwh/project/infrastructure/docker-compose.yaml`:
+
+```bash
+cd /opt/instacart-dwh && git pull
+# до up -d: проверить /opt/instacart-dwh/project/.env — при желании выставить
+# GRAFANA_ADMIN_PASSWORD (дефолт admin) и убедиться, что порты 3000/9090
+# не заняты соседними combine-* контейнерами:
+docker ps --format '{{.Names}} {{.Ports}}' | grep -E '3000|9090'
+docker compose -f /opt/instacart-dwh/project/infrastructure/docker-compose.yaml --profile monitoring up -d
+```
+
+Пересоздаст airflow-контейнеры (новые env метрик) и s3minio (public metrics).
+`scripts/init.sql` не менялся — применять не нужно.
+
+## Нотатки для алертинга (TODO 3.3)
+
+- `instacart_dbt_last_run_success == 0` зажигается и на **старой** последней
+  строке FAILED (например, архивный v1-DAG или неудачный прогон прошлых дней
+  на Rigel) — до следующего успешного прогона. Комбинировать со staleness
+  (`age_seconds`) и/или фильтром по активным `*_v2` dag_id.
+- Отсутствующие метрики нарушений: `sum(...) or vector(0)` / `absent()`.
+- `load_last_success{operation="load_reference"}=0` при `skipped` — не авария.
+- Демо-серии `monitoring_demo` от синтетической UDP-инжекции верификации:
+  runtime statsd-exporter очищается рестартом контейнера; история в локальной
+  TSDB удалена через временно включённый `--web.enable-admin-api`
+  (`POST /api/v1/admin/tsdb/delete_series?match[]={dag_id="monitoring_demo"}`
+  + `clean_tombstones`), флаг после этого снят. В коде/дашбордах демо-серий нет.

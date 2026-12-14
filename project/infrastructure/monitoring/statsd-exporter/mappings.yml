@@ -1,0 +1,75 @@
+# Маппинг statsd-метрик Airflow (префикс airflow) в Prometheus-метрики с лейблами.
+# Без маппинга statsd-exporter превращает точки в подчёркивания и теряет
+# dag_id/task_id в имени — здесь они выносятся в лейблы.
+# ВАЖНО: Airflow 3 отправляет таймеры в миллисекундах (timer_unit_consistency),
+# statsd-exporter сам конвертирует их в секунды (_sum/_count уже в секундах) —
+# в PromQL дополнительное деление на 1000 НЕ нужно.
+# Не попавшие под маппинг метрики (scheduler.heartbeat, triggerer.*) экспортируются
+# с дефолтным именем (точки -> подчёркивания), например airflow_scheduler_heartbeat.
+defaults:
+  observer_type: histogram
+mappings:
+  # Длительность DagRun: airflow.dagrun.duration.<success|failed>.<dag_id>
+  - match: "airflow.dagrun.duration.*.*"
+    name: airflow_dagrun_duration_seconds
+    labels:
+      state: "$1"
+      dag_id: "$2"
+  - match: "airflow.dagrun.dependency-check.*"
+    name: airflow_dagrun_dependency_check_seconds
+    labels:
+      dag_id: "$1"
+  - match: "airflow.dagrun.schedule_delay.*"
+    name: airflow_dagrun_schedule_delay_seconds
+    labels:
+      dag_id: "$1"
+  # Длительность задач: airflow.dag.<dag_id>.<task_id>.<duration|queued_duration|scheduled_duration>
+  # regex вместо glob: два * подряд в glob дают backtracking warnings в логах.
+  - match: "airflow\\.dag\\.(.*)\\.(.*)\\.duration"
+    match_type: regex
+    name: airflow_task_duration_seconds
+    labels:
+      dag_id: "$1"
+      task_id: "$2"
+  - match: "airflow\\.dag\\.(.*)\\.(.*)\\.queued_duration"
+    match_type: regex
+    name: airflow_task_queued_duration_seconds
+    labels:
+      dag_id: "$1"
+      task_id: "$2"
+  - match: "airflow\\.dag\\.(.*)\\.(.*)\\.scheduled_duration"
+    match_type: regex
+    name: airflow_task_scheduled_duration_seconds
+    labels:
+      dag_id: "$1"
+      task_id: "$2"
+  # Счётчики стартов/финалов TaskInstance: airflow.ti.<start|finish>.<dag>.<task>[.<state>]
+  - match: "airflow.ti.start.*.*"
+    name: airflow_ti_start_total
+    labels:
+      dag_id: "$1"
+      task_id: "$2"
+  - match: "airflow.ti.finish.*.*.*"
+    name: airflow_ti_finish_total
+    labels:
+      dag_id: "$1"
+      task_id: "$2"
+      state: "$3"
+  # Scheduler: airflow.scheduler.tasks.<running|starving|executable|killed_externally>
+  - match: "airflow.scheduler.tasks.*"
+    name: airflow_scheduler_tasks
+    labels:
+      state: "$1"
+  # Executor: airflow.executor.<open_slots|queued_tasks|running_tasks>
+  - match: "airflow.executor.*"
+    name: airflow_executor
+    labels:
+      state: "$1"
+  # Пулы: airflow.pool.<open|queued|running>_slots.<pool_name>
+  # regex: glob не допускает wildcard в середине сегмента (*_slots).
+  - match: "airflow\\.pool\\.(.*)_slots\\.(.*)"
+    match_type: regex
+    name: airflow_pool_slots
+    labels:
+      state: "$1"
+      pool: "$2"

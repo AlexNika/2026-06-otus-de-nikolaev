@@ -1,0 +1,15 @@
+# Provisioning дашбордов Grafana (TODO 3.2): JSON из monitoring/grafana/dashboards
+# (bind-mount в /var/lib/grafana/dashboards) загружаются при старте и обновляются
+# каждые 30 с. allowUiUpdates: правки в UI не перезаписывают файлы (экспорт вручную).
+apiVersion: 1
+providers:
+  - name: instacart-dwh
+    orgId: 1
+    folder: Instacart DWH
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

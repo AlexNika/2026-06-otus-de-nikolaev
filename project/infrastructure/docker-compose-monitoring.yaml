@@ -1,0 +1,160 @@
+# Стек мониторинга (TODO 3.1): Prometheus + Grafana + экспортеры.
+# КОНТРАКТ:
+#   * переменные — только из project/.env (подключается через env_file: ../.env
+#     в корневом манифесте infrastructure/docker-compose.yaml);
+#   * prometheus / grafana / postgres-exporter / cadvisor — под профилем monitoring:
+#       cd infrastructure && docker compose --profile monitoring up -d
+#     ps/logs/down без --profile monitoring эти сервисы не видят (как datalens);
+#   * statsd-exporter БЕЗ профиля — поднимается вместе с базовым стеком: Airflow
+#     всегда отправляет метрики (AIRFLOW__METRICS__STATSD_ON=true в airflow compose),
+#     и без контейнера DNS-резолв statsd-exporter падал бы при старте Airflow;
+#   * порт cAdvisor 8080 НЕ пробрасывается на хост (конфликт с Airflow UI 8080) —
+#     Prometheus скрейпит его внутри сети instacart-dwh-network;
+#   * UDP 9125 statsd проброшен только на 127.0.0.1 — для локальной проверки
+#     инжекции метрик, снаружи хоста недоступен.
+name: instacart-monitoring
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: instacart-prometheus
+    restart: unless-stopped
+    profiles:
+      - monitoring
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      # reload конфига через POST /-/reload (пригодится для правил алертинга TODO 3.3)
+      - --web.enable-lifecycle
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - instacart-dwh-network
+    depends_on:
+      postgres-exporter:
+        condition: service_started
+      statsd-exporter:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    container_name: instacart-grafana
+    restart: unless-stopped
+    profiles:
+      - monitoring
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Локальный стенд: анонимный read-only доступ к дашбордам (роль Viewer).
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/dwh_pipeline_observability.json
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    networks:
+      - instacart-dwh-network
+    depends_on:
+      prometheus:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    container_name: instacart-postgres-exporter
+    restart: unless-stopped
+    profiles:
+      - monitoring
+    environment:
+      # DATA_SOURCE_URI/USER/PASS вместо единого DSN: пароль не требует URL-encoding.
+      # POSTGRES_* в project/.env запрещены (контракт DataLens) — только INSTACART_DATASOURCE_*.
+      DATA_SOURCE_URI: dwh-postgres:5432/${INSTACART_DATASOURCE_DBNAME:-instacart}?sslmode=disable
+      DATA_SOURCE_USER: ${INSTACART_DATASOURCE_USERNAME:-instacart}
+      DATA_SOURCE_PASS: ${INSTACART_DATASOURCE_PASSWORD:-instacart_secret}
+    command:
+      - --extend.query-path=/etc/postgres_exporter/queries.yaml
+    volumes:
+      - ./monitoring/postgres-exporter/queries.yaml:/etc/postgres_exporter/queries.yaml:ro
+    networks:
+      - instacart-dwh-network
+    depends_on:
+      dwh-postgres:
+        condition: service_healthy
+
+  statsd-exporter:
+    image: prom/statsd-exporter:v0.28.0
+    container_name: instacart-statsd-exporter
+    restart: unless-stopped
+    # Без профиля: приёмник statsd-метрик Airflow должен существовать всегда.
+    command:
+      - --statsd.mapping-config=/etc/statsd_exporter/mappings.yml
+      - --statsd.listen-udp=:9125
+      - --statsd.listen-tcp=:9125
+      - --web.listen-address=:9102
+    ports:
+      - "127.0.0.1:9125:9125/udp"
+    volumes:
+      - ./monitoring/statsd-exporter/mappings.yml:/etc/statsd_exporter/mappings.yml:ro
+    networks:
+      - instacart-dwh-network
+    # Airflow ждёт healthy (не просто started): при crash-loop приёмника Airflow
+    # молча деградирует до NoStatsLogger и метрики теряются до рестарта.
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9102/metrics"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  cadvisor:
+    # ОГРАНИЧЕНИЕ: на Docker Desktop (Rigel, containerd snapshotter) cAdvisor не может
+    # определить read-write layer контейнеров (нет overlayfs/layerdb) и отдаёт только
+    # root cgroup. На MS-01 (Ubuntu, overlay2) метрики контейнеров работают полностью.
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    container_name: instacart-cadvisor
+    restart: unless-stopped
+    profiles:
+      - monitoring
+    privileged: true
+    command:
+      - --housekeeping_interval=15s
+      - --docker_only=true
+      # Не тащить container_label_* в серии: кардинальность ниже, лейблы не используются.
+      - --store_container_labels=false
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    devices:
+      - /dev/kmsg
+    networks:
+      - instacart-dwh-network
+
+volumes:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  instacart-dwh-network:
+    name: instacart-dwh-network
+    driver: bridge
