@@ -1937,7 +1937,7 @@
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name=~\"dwh-postgres|s3minio|instacart-.*\"}[5m]))",
+          "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name=~\"/?(dwh-postgres|s3minio|instacart-.*)\"}[5m]))",
           "instant": false,
           "range": true,
           "format": "time_series",
@@ -1976,7 +1976,7 @@
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "container_memory_working_set_bytes{name=~\"dwh-postgres|s3minio|instacart-.*\"}",
+          "expr": "container_memory_working_set_bytes{name=~\"/?(dwh-postgres|s3minio|instacart-.*)\"}",
           "instant": false,
           "range": true,
           "format": "time_series",
@@ -2014,7 +2014,7 @@
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "container_start_time_seconds{name=~\"dwh-postgres|s3minio|instacart-.*\"} * 1000",
+          "expr": "container_start_time_seconds{name=~\"/?(dwh-postgres|s3minio|instacart-.*)\"} * 1000",
           "instant": true,
           "range": false,
           "format": "table"
