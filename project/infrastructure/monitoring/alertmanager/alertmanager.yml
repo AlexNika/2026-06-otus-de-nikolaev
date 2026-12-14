@@ -1,0 +1,66 @@
+# Alertmanager (TODO 3.3): маршрутизация алертов Prometheus.
+# Prometheus отправляет сюда алерты (alerting.alertmanagers в prometheus.yml).
+#
+# RECEIVER ПО УМОЛЧАНИЮ — null (без внешней отправки): алерты видны в
+# Alertmanager UI (http://localhost:9093), API и Grafana (дашборд Alerts).
+# Этого достаточно для локального стенда/защиты: правила срабатывают,
+# группировка/ингибиция/silences работают, секретов не требуется.
+#
+# Чтобы подключить реальный канал (Telegram/email/webhook) — раскомментируй
+# нужный блок в receivers ниже и заполни параметры. Alertmanager НЕ интерполирует
+# .env в этом файле: секреты вписываются сюда (файл в git, не коммить токены —
+# используй локальную правку или envsubst-entrypoint при необходимости).
+#
+# Валидация: amtool check-config (в контейнере alertmanager).
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: default
+  # Группировка по имени алерта и категории (pipeline/dq/availability):
+  # один инцидент = одно уведомление, а не шторм по каждому ряду.
+  group_by: ['alertname', 'category']
+  group_wait: 30s        # ждём соседей по группе перед первой отправкой
+  group_interval: 5m     # интервал досылки новых алертов в существующей группе
+  repeat_interval: 4h    # повтор неразрешённого инцидента
+
+# Ингибиция: critical гасит warning в той же категории/сервисе и том же
+# DAG×слое. Примеры: DqTestFailed (critical) гасит DqTestError (warning)
+# только в том же dag_id×layer; MinioDown (critical) гасит MinioDegraded
+# (warning) для s3minio. equal по category+service+dag_id+layer: у availability
+# алертов dag_id/layer отсутствуют (absent=absent), у DQ — совпадают по DAG×слою,
+# поэтому ингибиция точечная, а не «любой critical гасит все warning категории».
+inhibit_rules:
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: ['category', 'service', 'dag_id', 'layer']
+
+receivers:
+  # Null-receiver: алерты принимаются, но никуда не отправляются (видны в UI/API).
+  - name: default
+
+  # --- Примеры каналов (раскомментируй и заполни) ---------------------------
+  # - name: default
+  #   webhook_configs:
+  #     - url: 'http://<host>:<port>/alert'   # напр. внутренний relay/бот
+  #       send_resolved: true
+  #
+  # - name: default
+  #   email_configs:
+  #     - to: 'team@example.com'
+  #       from: 'alertmanager@example.com'
+  #       smarthost: 'smtp.example.com:587'
+  #       auth_username: 'alertmanager@example.com'
+  #       auth_password: '<secret>'
+  #       send_resolved: true
+  #
+  # Telegram — нативный receiver (telegram_configs, поддерживается в v0.28.1):
+  # - name: default
+  #   telegram_configs:
+  #     - bot_token: '<telegram-bot-token>'
+  #       chat_id: <chat-id>                    # числовой id чата/канала
+  #       api_url: 'https://api.telegram.org'   # опционально (прокси)
+  #       parse_mode: 'HTML'
+  #       send_resolved: true
