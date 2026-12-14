@@ -81,6 +81,16 @@ x-airflow-common:
     # The following line can be used to set a custom config file, stored in the local config folder
     # AIRFLOW_CONFIG: '/opt/airflow/config/airflow.cfg'
     AIRFLOW__CORE__DAG_INCLUDE_LIST: '*.py'
+    # Мониторинг (TODO 3.1): метрики Airflow -> statsd-exporter -> Prometheus.
+    # statsd-exporter поднимается вместе с базовым стеком (без профиля) — DNS всегда резолвится.
+    AIRFLOW__METRICS__STATSD_ON: 'true'
+    AIRFLOW__METRICS__STATSD_HOST: statsd-exporter
+    AIRFLOW__METRICS__STATSD_PORT: '9125'
+    AIRFLOW__METRICS__STATSD_PREFIX: airflow
+    # Allow-list префиксов метрик: scheduler/executor/triggerer — живость сервисов,
+    # dagrun/dag/ti/pool — длительности и счётчики пайплайна (дефолт Airflow уже —
+    # scheduler,executor,dagrun; расширяем для дашборда Infrastructure Health).
+    AIRFLOW__METRICS__METRICS_ALLOW_LIST: 'scheduler,executor,dagrun,dag,ti,pool,triggerer'
   volumes:
     - ${AIRFLOW_PROJ_DIR:-../airflow}/dags:/opt/airflow/dags
     - ${AIRFLOW_PROJ_DIR:-../airflow}/logs:/opt/airflow/logs
@@ -94,6 +104,10 @@ x-airflow-common:
     airflow-redis:
       condition: service_healthy
     airflow-postgres:
+      condition: service_healthy
+    # Приёмник statsd должен быть healthy раньше Airflow: резолв DNS при инициализации
+    # StatsClient одноразовый, при сбое Airflow молча переходит на NoStatsLogger.
+    statsd-exporter:
       condition: service_healthy
 
 name: instacart-airflow

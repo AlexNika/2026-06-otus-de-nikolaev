@@ -9,9 +9,10 @@
 #   * новый под-проект добавлять сюда же, обязательно с env_file: ../.env.
 #
 # Запуск (флаги не нужны):
-#   cd infrastructure && docker compose up -d -> DWH + Airflow + MinIO
+#   cd infrastructure && docker compose up -d -> DWH + Airflow + MinIO (+ statsd-exporter)
 #   cd infrastructure && docker compose --profile datalens up -d -> + стек DataLens
-#   ps/logs/down без --profile datalens сервисы DataLens не видят.
+#   cd infrastructure && docker compose --profile monitoring up -d -> + Prometheus/Grafana
+#   ps/logs/down без --profile datalens/monitoring эти сервисы не видят.
 name: instacart-dwh
 include:
   - path: docker-compose-dwh-postgres.yaml
@@ -19,6 +20,8 @@ include:
   - path: docker-compose-airflow.yaml
     env_file: ../.env
   - path: docker-compose-s3minio.yaml
+    env_file: ../.env
+  - path: docker-compose-monitoring.yaml
     env_file: ../.env
   - path:
       - docker-compose-datalens.yaml

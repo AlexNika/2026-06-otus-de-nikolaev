@@ -1,0 +1,389 @@
+# Custom SQL queries postgres-exporter (TODO 3.1): метрики пайплайна и DQ.
+# Контракты источников: scripts/init.sql (raw.load_log, control.dbt_runs,
+# control.dq_test_results + view control.v_dq_summary / v_dq_latest_failures).
+# Префикс imён instacart_*; имена метрик = ключ запроса + имя колонки-значения.
+# ВАЖНО для алертинга (TODO 3.3): запросы с GROUP BY / WHERE по нарушениям
+# не возвращают строк, когда нарушений нет, — метрика отсутствует (absent()).
+# Объёмы слоёв — оценки n_live_tup из pg_stat_user_tables (без COUNT(*) по 33.8M).
+
+# --- Размеры БД / схем / таблиц -------------------------------------------
+
+instacart_db_size:
+  query: >
+    SELECT current_database() AS datname,
+           pg_database_size(current_database()) AS size_bytes
+  metrics:
+    - datname:
+        usage: "LABEL"
+        description: "Имя БД DWH"
+    - size_bytes:
+        usage: "GAUGE"
+        description: "Размер БД DWH в байтах"
+
+instacart_schema_size:
+  query: >
+    SELECT n.nspname AS schema,
+           sum(pg_total_relation_size(c.oid)) AS size_bytes
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r', 'm', 'p')
+      AND n.nspname IN ('raw', 'staging', 'dds', 'mart', 'control')
+    GROUP BY n.nspname
+  metrics:
+    - schema:
+        usage: "LABEL"
+        description: "Схема DWH"
+    - size_bytes:
+        usage: "GAUGE"
+        description: "Суммарный размер таблиц/MV схемы (с индексами), байт"
+
+instacart_table_stats:
+  query: >
+    SELECT schemaname AS schema,
+           relname AS table_name,
+           n_live_tup AS rows_estimate,
+           pg_total_relation_size(relid) AS size_bytes
+    FROM pg_stat_user_tables
+    WHERE schemaname IN ('raw', 'staging', 'dds', 'mart', 'control')
+  metrics:
+    - schema:
+        usage: "LABEL"
+        description: "Схема DWH"
+    - table_name:
+        usage: "LABEL"
+        description: "Таблица (staging-view отсутствуют в pg_stat_user_tables)"
+    - rows_estimate:
+        usage: "GAUGE"
+        description: "Оценка живых строк (n_live_tup, после ANALYZE)"
+    - size_bytes:
+        usage: "GAUGE"
+        description: "Полный размер таблицы с индексами, байт"
+
+# --- Загрузка батчей: raw.load_log -----------------------------------------
+
+# Последняя запись каждого operation (load_reference / load_batch).
+instacart_load_last:
+  query: >
+    SELECT DISTINCT ON (operation)
+        operation,
+        coalesce(batch_num, -1) AS batch_num,
+        status,
+        CASE WHEN status = 'success' THEN 1 ELSE 0 END AS success,
+        coalesce(duration_seconds, 0) AS duration_seconds,
+        coalesce(orders_loaded, 0) AS orders_loaded,
+        coalesce(order_products_loaded, 0) AS order_products_loaded,
+        extract(epoch FROM (now() - coalesce(finished_at, started_at))) AS age_seconds
+    FROM raw.load_log
+    ORDER BY operation, id DESC
+  metrics:
+    - operation:
+        usage: "LABEL"
+        description: "load_reference | load_batch"
+    - batch_num:
+        usage: "LABEL"
+        description: "Номер батча (-1 для load_reference)"
+    - status:
+        usage: "LABEL"
+        description: "success | failed | skipped"
+    - success:
+        usage: "GAUGE"
+        description: "1 если последняя операция успешна, иначе 0"
+    - duration_seconds:
+        usage: "GAUGE"
+        description: "Длительность последней операции, с"
+    - orders_loaded:
+        usage: "GAUGE"
+        description: "Заказов загружено последней операцией"
+    - order_products_loaded:
+        usage: "GAUGE"
+        description: "Позиций корзин загружено последней операцией"
+    - age_seconds:
+        usage: "GAUGE"
+        description: "Секунд с завершения последней операции"
+
+# Последняя попытка загрузки каждого батча (DISTINCT ON: повторные загрузки
+# одного batch_num не должны плодить дубли рядов с одинаковыми лейблами).
+instacart_load_batch_last:
+  query: >
+    SELECT DISTINCT ON (batch_num)
+           batch_num,
+           status,
+           coalesce(duration_seconds, 0) AS duration_seconds,
+           coalesce(orders_loaded, 0) AS orders_loaded,
+           coalesce(order_products_loaded, 0) AS order_products_loaded,
+           coalesce(extract(epoch FROM finished_at), 0) AS finished_ts
+    FROM raw.load_log
+    WHERE operation = 'load_batch'
+    ORDER BY batch_num, id DESC
+  metrics:
+    - batch_num:
+        usage: "LABEL"
+        description: "Номер батча"
+    - status:
+        usage: "LABEL"
+        description: "success | failed | skipped"
+    - duration_seconds:
+        usage: "GAUGE"
+        description: "Длительность загрузки батча, с"
+    - orders_loaded:
+        usage: "GAUGE"
+        description: "Заказов загружено"
+    - order_products_loaded:
+        usage: "GAUGE"
+        description: "Позиций корзин загружено"
+    - finished_ts:
+        usage: "GAUGE"
+        description: "Время завершения, unix epoch (0 если NULL)"
+
+# Прогресс по батчам: сколько уникальных батчей загружено успешно и максимальный номер.
+instacart_batches_loaded:
+  query: >
+    SELECT count(DISTINCT batch_num) AS loaded_count,
+           coalesce(max(batch_num), -1) AS max_batch_num
+    FROM raw.load_log
+    WHERE operation = 'load_batch' AND status = 'success'
+  metrics:
+    - loaded_count:
+        usage: "GAUGE"
+        description: "Уникальных батчей с успешной загрузкой (из NUM_BATCHES=30)"
+    - max_batch_num:
+        usage: "GAUGE"
+        description: "Максимальный успешно загруженный batch_num (-1 если нет)"
+
+instacart_load_failures_24h:
+  query: >
+    SELECT count(*) AS failures
+    FROM raw.load_log
+    WHERE status = 'failed'
+      AND coalesce(finished_at, started_at) > now() - interval '24 hours'
+  metrics:
+    - failures:
+        usage: "GAUGE"
+        description: "Проваленных загрузок за последние 24 часа"
+
+# --- Прогоны dbt: control.dbt_runs ------------------------------------------
+
+# Последний прогон каждого DAG (зерно: dag_id).
+instacart_dbt_last_run:
+  query: >
+    SELECT DISTINCT ON (dag_id)
+        dag_id,
+        run_id,
+        status,
+        coalesce(batch_num, -1) AS batch_num,
+        CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END AS success,
+        coalesce(extract(epoch FROM (finished_at - started_at)), 0) AS duration_seconds,
+        extract(epoch FROM (now() - coalesce(finished_at, started_at))) AS age_seconds
+    FROM control.dbt_runs
+    ORDER BY dag_id, id DESC
+  metrics:
+    - dag_id:
+        usage: "LABEL"
+        description: "DAG трансформации"
+    - run_id:
+        usage: "LABEL"
+        description: "Airflow run_id последнего прогона"
+    - status:
+        usage: "LABEL"
+        description: "SUCCESS | FAILED"
+    - batch_num:
+        usage: "LABEL"
+        description: "Номер батча (-1 если NULL)"
+    - success:
+        usage: "GAUGE"
+        description: "1 если последний прогон SUCCESS, иначе 0"
+    - duration_seconds:
+        usage: "GAUGE"
+        description: "Длительность последнего прогона, с"
+    - age_seconds:
+        usage: "GAUGE"
+        description: "Секунд с завершения последнего прогона (staleness)"
+
+# Последние 50 прогонов всех DAG-ов (таблица истории). DISTINCT ON (dag_id, run_id):
+# ретрай задачи аудита мог оставить несколько строк одного прогона — лейблы уникальны.
+instacart_dbt_run_history:
+  query: >
+    SELECT dag_id, run_id, status, batch_num, success, duration_seconds, finished_ts
+    FROM (
+        SELECT DISTINCT ON (dag_id, run_id)
+               dag_id,
+               run_id,
+               status,
+               coalesce(batch_num, -1) AS batch_num,
+               CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END AS success,
+               coalesce(extract(epoch FROM (finished_at - started_at)), 0) AS duration_seconds,
+               coalesce(extract(epoch FROM finished_at), 0) AS finished_ts
+        FROM control.dbt_runs
+        ORDER BY dag_id, run_id, id DESC
+    ) runs
+    ORDER BY finished_ts DESC
+    LIMIT 50
+  metrics:
+    - dag_id:
+        usage: "LABEL"
+        description: "DAG трансформации"
+    - run_id:
+        usage: "LABEL"
+        description: "Airflow run_id"
+    - status:
+        usage: "LABEL"
+        description: "SUCCESS | FAILED"
+    - batch_num:
+        usage: "LABEL"
+        description: "Номер батча (-1 если NULL)"
+    - success:
+        usage: "GAUGE"
+        description: "1 если SUCCESS, иначе 0"
+    - duration_seconds:
+        usage: "GAUGE"
+        description: "Длительность прогона, с"
+    - finished_ts:
+        usage: "GAUGE"
+        description: "Время завершения, unix epoch (0 если NULL)"
+
+instacart_dbt_failures_24h:
+  query: >
+    SELECT dag_id, count(*) AS failures
+    FROM control.dbt_runs
+    WHERE status = 'FAILED'
+      AND started_at > now() - interval '24 hours'
+    GROUP BY dag_id
+  metrics:
+    - dag_id:
+        usage: "LABEL"
+        description: "DAG трансформации"
+    - failures:
+        usage: "GAUGE"
+        description: "Проваленных прогонов DAG за 24 часа (метрика отсутствует, если 0)"
+
+# --- Data Quality: control.dq_test_results / v_dq_summary -------------------
+
+# Последний прогон каждого DAG × слой: pass rate и счётчики статусов.
+instacart_dq_latest:
+  query: >
+    SELECT DISTINCT ON (dag_id, layer)
+        dag_id,
+        layer,
+        coalesce(batch_num, -1) AS batch_num,
+        tests_total,
+        tests_passed,
+        tests_failed,
+        tests_warned,
+        tests_error,
+        coalesce(pass_rate, 0) AS pass_rate,
+        extract(epoch FROM (now() - last_checked_at)) AS age_seconds
+    FROM control.v_dq_summary
+    ORDER BY dag_id, layer, last_checked_at DESC
+  metrics:
+    - dag_id:
+        usage: "LABEL"
+        description: "DAG, писавший результаты тестов"
+    - layer:
+        usage: "LABEL"
+        description: "raw | staging | dds | mart"
+    - batch_num:
+        usage: "LABEL"
+        description: "Номер батча (-1 если NULL)"
+    - tests_total:
+        usage: "GAUGE"
+        description: "Всего тестов в последнем прогоне слоя"
+    - tests_passed:
+        usage: "GAUGE"
+        description: "Тестов pass"
+    - tests_failed:
+        usage: "GAUGE"
+        description: "Тестов fail"
+    - tests_warned:
+        usage: "GAUGE"
+        description: "Тестов warn"
+    - tests_error:
+        usage: "GAUGE"
+        description: "Тестов error"
+    - pass_rate:
+        usage: "GAUGE"
+        description: "Доля pass в последнем прогоне слоя (0..1)"
+    - age_seconds:
+        usage: "GAUGE"
+        description: "Секунд с последней проверки слоя"
+
+# Провалы последнего прогона каждого DAG (control.v_dq_latest_failures).
+instacart_dq_failures_latest:
+  query: >
+    SELECT dag_id,
+           layer,
+           test_name,
+           coalesce(model_name, '') AS model_name,
+           status,
+           coalesce(batch_num, -1) AS batch_num,
+           coalesce(failures, 0) AS failures,
+           coalesce(execution_time_sec, 0) AS execution_time_sec,
+           extract(epoch FROM (now() - checked_at)) AS age_seconds
+    FROM control.v_dq_latest_failures
+  metrics:
+    - dag_id:
+        usage: "LABEL"
+        description: "DAG последнего прогона"
+    - layer:
+        usage: "LABEL"
+        description: "Слой теста"
+    - test_name:
+        usage: "LABEL"
+        description: "Имя dbt-теста"
+    - model_name:
+        usage: "LABEL"
+        description: "Модель ('' у кросс-слойных тестов)"
+    - status:
+        usage: "LABEL"
+        description: "fail | warn | error"
+    - batch_num:
+        usage: "LABEL"
+        description: "Номер батча (-1 если NULL)"
+    - failures:
+        usage: "GAUGE"
+        description: "Проваленных строк теста (0 у error)"
+    - execution_time_sec:
+        usage: "GAUGE"
+        description: "Время выполнения теста, с"
+    - age_seconds:
+        usage: "GAUGE"
+        description: "Секунд с проверки"
+
+# История 50 прогонов × слой (таблица pass rate по истории).
+instacart_dq_history:
+  query: >
+    SELECT dag_id,
+           layer,
+           coalesce(batch_num, -1) AS batch_num,
+           run_id,
+           tests_total,
+           tests_failed,
+           coalesce(pass_rate, 0) AS pass_rate,
+           extract(epoch FROM last_checked_at) AS checked_ts
+    FROM control.v_dq_summary
+    ORDER BY last_checked_at DESC
+    LIMIT 50
+  metrics:
+    - dag_id:
+        usage: "LABEL"
+        description: "DAG"
+    - layer:
+        usage: "LABEL"
+        description: "Слой"
+    - batch_num:
+        usage: "LABEL"
+        description: "Номер батча (-1 если NULL)"
+    - run_id:
+        usage: "LABEL"
+        description: "Airflow run_id"
+    - tests_total:
+        usage: "GAUGE"
+        description: "Всего тестов прогона слоя"
+    - tests_failed:
+        usage: "GAUGE"
+        description: "Тестов fail"
+    - pass_rate:
+        usage: "GAUGE"
+        description: "Доля pass (0..1)"
+    - checked_ts:
+        usage: "GAUGE"
+        description: "Время проверки, unix epoch"
