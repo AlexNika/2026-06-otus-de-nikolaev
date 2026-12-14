@@ -125,9 +125,11 @@ services:
       start_period: 5s
 
   cadvisor:
-    # ОГРАНИЧЕНИЕ: на Docker Desktop (Rigel, containerd snapshotter) cAdvisor не может
-    # определить read-write layer контейнеров (нет overlayfs/layerdb) и отдаёт только
-    # root cgroup. На MS-01 (Ubuntu, overlay2) метрики контейнеров работают полностью.
+    # ОГРАНИЧЕНИЕ: Docker с containerd snapshotter (io.containerd.snapshotter.v1)
+    # не имеет overlayfs/layerdb — cAdvisor не может определить read-write layer
+    # и отдаёт только root cgroup. Проверено 14.12 на Rigel (Docker Desktop)
+    # И на MS-01 (Ubuntu 24.04, Docker CE, cgroup v2): оба со snapshotter.
+    # На хостах с классическим overlay2-store метрики контейнеров работают полностью.
     image: gcr.io/cadvisor/cadvisor:v0.52.1
     container_name: instacart-cadvisor
     restart: unless-stopped

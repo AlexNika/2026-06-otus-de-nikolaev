@@ -1930,7 +1930,7 @@
       "id": 43,
       "type": "timeseries",
       "title": "CPU по контейнерам (ядра)",
-      "description": "Фильтр по контейнерам проекта действует и на скрейпе (metric_relabel_configs keep в prometheus.yml) — серии соседних проектов MS-01 (combine-*) не копятся в TSDB. Внимание: на Docker Desktop (Rigel, containerd snapshotter) cAdvisor отдаёт только root cgroup — панели заполняются на MS-01 (Ubuntu, overlay2).",
+      "description": "Фильтр по контейнерам проекта действует и на скрейпе (metric_relabel_configs keep в prometheus.yml) — серии соседних проектов MS-01 (combine-*) не копятся в TSDB. Внимание: Docker с containerd snapshotter (проверено на Rigel и MS-01) не имеет overlayfs/layerdb — cAdvisor отдаёт только root cgroup; панели заполняются на хостах с классическим overlay2-store.",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 62 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -1969,7 +1969,7 @@
       "id": 44,
       "type": "timeseries",
       "title": "RAM по контейнерам (working set)",
-      "description": "На Docker Desktop (Rigel) метрики контейнеров недоступны (containerd snapshotter) — данные появляются на MS-01.",
+      "description": "Docker с containerd snapshotter (Rigel и MS-01) не имеет overlayfs/layerdb — метрики контейнеров недоступны; данные появятся на хостах с классическим overlay2-store.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 62 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -2007,7 +2007,7 @@
       "id": 45,
       "type": "table",
       "title": "Время старта контейнеров",
-      "description": "На Docker Desktop (Rigel) метрики контейнеров недоступны (containerd snapshotter) — данные появляются на MS-01.",
+      "description": "Docker с containerd snapshotter (Rigel и MS-01) не имеет overlayfs/layerdb — метрики контейнеров недоступны; данные появятся на хостах с классическим overlay2-store.",
       "gridPos": { "h": 7, "w": 24, "x": 0, "y": 70 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
