@@ -8,6 +8,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import time
 
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 
@@ -17,7 +18,9 @@ from _shared.config import (
     DBT_PROJECT_DIR,
     DBT_THREADS,
     DBT_TIMEOUT_SECONDS,
+    POSTGRES_CONN_ID,
 )
+from _shared.dq import persist_dq_results
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +108,7 @@ def run_dbt(
         timeout_seconds: int = DBT_TIMEOUT_SECONDS,
         full_refresh: bool = False,
         require_selector: bool = False,
+        dq_context: dict | None = None,
 ) -> dict:
     """
     Запускает dbt-команду в контейнере Airflow worker.
@@ -114,6 +118,11 @@ def run_dbt(
     - логировать stdout/stderr;
     - корректно падать при ошибке;
     - передавать --vars без shell-эскейпинга.
+
+    dq_context (для dbt test/build): {'dag_id', 'run_id', 'batch_num', 'layer'} —
+    после завершения процесса результаты каждого теста персистятся в
+    control.dq_test_results (_shared/dq.py) ДО проверки returncode, чтобы
+    провалы тестов (exit 1) тоже попадали в историю DQ.
     """
     if not os.path.isdir(DBT_PROJECT_DIR):
         raise FileNotFoundError(f'DBT project directory not found: {DBT_PROJECT_DIR}')
@@ -152,6 +161,10 @@ def run_dbt(
 
     logger.info('Executing: %s', ' '.join(cmd))
 
+    # Unix-время старта: run_results.json старше него — артефакт прошлого
+    # прогона (dbt упал до записи), такие результаты не персистим.
+    started_wall = time.time()
+
     try:
         completed = subprocess.run(
             cmd,
@@ -173,6 +186,27 @@ def run_dbt(
 
     if completed.stderr:
         logger.info('dbt stderr:\n%s', _tail(completed.stderr))
+
+    # Персистенция DQ (TODO 2.4) — до проверки returncode: провалы тестов
+    # (exit 1) обязаны попасть в control.dq_test_results. Best-effort: ошибка
+    # персистенции логируется, но не маскирует результат dbt (гейт качества —
+    # returncode dbt test, а не запись истории).
+    if dq_context is not None:
+        try:
+            persist_dq_results(
+                PostgresHook(postgres_conn_id=POSTGRES_CONN_ID),
+                dag_id=str(dq_context['dag_id']),
+                run_id=str(dq_context['run_id']),
+                batch_num=dq_context.get('batch_num'),
+                default_layer=str(dq_context['layer']),
+                min_mtime=started_wall,
+            )
+        except Exception:
+            logger.exception(
+                'Failed to persist DQ results to control.dq_test_results '
+                '(dag_id=%s, run_id=%s)',
+                dq_context.get('dag_id'), dq_context.get('run_id'),
+            )
 
     if completed.returncode != 0:
         raise RuntimeError(

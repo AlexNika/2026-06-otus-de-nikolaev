@@ -29,7 +29,8 @@ instacart_dds_transform_v2:
    incremental; тяжёлые staging/source-тесты по ~33M строк не дублируем,
    а `--exclude tag:mart` отсекает кросс-слойные mart-тесты (ссылающиеся на
    dds и mart одновременно, иначе на чистой БД тест упадёт до сборки mart).
-6. Пишет результат в control.dbt_runs.
+6. Пишет результат в control.dbt_runs; результаты каждого dbt-теста
+   персистятся в control.dq_test_results (см. _shared/dq.py).
 
 Переменные окружения:
 DBT_DDS_RUN_SELECTOR='staging dds'
@@ -271,9 +272,19 @@ def run_dbt_dds(contract: dict) -> dict:
 
 
 @task
-def run_dbt_tests(contract: dict) -> dict:
-    """ Запускает dbt test для DDS. """
-    return run_dbt('test', DBT_DDS_TEST_SELECTOR, _dbt_vars(contract))
+def run_dbt_tests(contract: dict, **context) -> dict:
+    """Запускает dbt test для DDS; результаты тестов — в control.dq_test_results."""
+    return run_dbt(
+        'test',
+        DBT_DDS_TEST_SELECTOR,
+        _dbt_vars(contract),
+        dq_context={
+            'dag_id': context['dag_id'],
+            'run_id': context['run_id'],
+            'batch_num': as_int(contract['batch_num'], 'contract.batch_num'),
+            'layer': 'dds',
+        },
+    )
 
 
 _AUDITED_TASKS = ('check_staging_contract', 'run_dbt_dds', 'run_dbt_tests')

@@ -33,17 +33,20 @@ DAG: instacart_transform_v2
        Справочники статичны, freshness для них не задан и не проверяется.
     5. Запускает:
         dbt run  --select staging --vars '{"batch_num": N}'
-        dbt test --select staging source:* --vars '{"batch_num": N}'
+        dbt test --select staging source:* --exclude tag:mart --vars '{"batch_num": N}'
        Staging-вьюхи не содержат батч-фильтра и показывают весь raw-срез;
        --vars batch_num для staging сейчас no-op и передаётся на вырост —
        для будущего marts-слоя (incremental).
-    6. Пишет результат в control.dbt_runs.
+       --exclude tag:mart отсекает кросс-слойные mart-тесты (reconciliation
+       raw/staging/dds/mart): dds/mart для текущего батча ещё не собраны.
+    6. Пишет результат в control.dbt_runs; результаты каждого dbt-теста
+       персистятся в control.dq_test_results (см. _shared/dq.py).
 
 Примечание:
     Селектор тестов по умолчанию включает `source:*`, чтобы контролировать
     и сырой слой. Если это будет слишком тяжело по времени, можно задать
     переменные окружения:
-        DBT_TEST_SELECTOR=staging
+        DBT_TEST_SELECTOR=staging --exclude tag:mart
         DBT_FRESHNESS_SELECTOR=source:raw   # какие источники проверять на свежесть
         DBT_THREADS=<N>   # >0 → добавить `--threads N` к dbt run/test;
                           # не задан/0 → threads из dbt/profiles.yml (поведение не меняется)
@@ -87,7 +90,10 @@ DBT_RUN_SELECTOR = os.getenv('DBT_RUN_SELECTOR', 'staging')
 # Что тестируем.
 # По умолчанию тестируем и staging, и sources.
 # Если нужно быстрее — переопределите через env: DBT_TEST_SELECTOR=staging
-DBT_TEST_SELECTOR = os.getenv('DBT_TEST_SELECTOR', 'staging source:*')
+# --exclude tag:mart отсекает кросс-слойные mart-тесты (например
+# assert_row_counts_reconciliation ссылается на staging/dds/mart и raw):
+# на этом этапе dds/mart ещё не собраны для текущего батча.
+DBT_TEST_SELECTOR = os.getenv('DBT_TEST_SELECTOR', 'staging source:* --exclude tag:mart')
 
 # Какие источники проверяем на свежесть (dbt source freshness).
 # source:raw охватывает orders и order_products; справочники без freshness
@@ -198,22 +204,38 @@ def run_dbt_staging(contract: dict) -> dict:
 
 
 @task
-def run_dbt_tests(contract: dict) -> dict:
+def run_dbt_tests(contract: dict, **context) -> dict:
     """
     Запускает dbt test.
 
     По умолчанию:
-        --select staging source:*
+        --select staging source:* --exclude tag:mart
 
     Это улучшает контроль:
     - проверяются staging-модели;
-    - проверяются источники, то есть сырые таблицы.
+    - проверяются источники, то есть сырые таблицы (включая сингулярные
+      бизнес-правила tests/raw/);
+    - кросс-слойные mart-тесты исключены (dds/mart ещё не собраны).
 
     Если тесты источников будут слишком тяжёлыми, можно оставить только:
-        DBT_TEST_SELECTOR=staging
+        DBT_TEST_SELECTOR=staging --exclude tag:mart
+
+    Результаты каждого теста персистятся в control.dq_test_results
+    (dq_context; слой по умолчанию staging, source-тесты классифицируются
+    в raw по manifest.json).
     """
     batch_num = as_int(contract['batch_num'], 'contract.batch_num')
-    return run_dbt('test', DBT_TEST_SELECTOR, {'batch_num': batch_num})
+    return run_dbt(
+        'test',
+        DBT_TEST_SELECTOR,
+        {'batch_num': batch_num},
+        dq_context={
+            'dag_id': context['dag_id'],
+            'run_id': context['run_id'],
+            'batch_num': batch_num,
+            'layer': 'staging',
+        },
+    )
 
 
 _AUDITED_TASKS = ('check_batch_contract', 'check_source_freshness', 'run_dbt_staging', 'run_dbt_tests')

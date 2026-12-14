@@ -52,7 +52,8 @@ B15). Импорты соседних DAG-файлов не используют
    Если задан full_refresh=true:
        dbt run --full-refresh --select <DBT_MARTS_FULL_REFRESH_SELECTOR> ...
        dbt test --select tag:mart ...
-7. Пишет результат в control.dbt_runs.
+7. Пишет результат в control.dbt_runs; результаты каждого dbt-теста
+   персистятся в control.dq_test_results (см. _shared/dq.py).
 
 ПРЕДУПРЕЖДЕНИЯ для ручного последовательного прогона без оркестратора
 (instacart_transform_v2 → instacart_dds_transform_v2 →
@@ -468,7 +469,7 @@ def run_dbt_marts(contract: dict) -> dict:
 
 
 @task
-def run_dbt_marts_tests(contract: dict) -> dict:
+def run_dbt_marts_tests(contract: dict, **context) -> dict:
     """
     Запускает dbt test для mart.
 
@@ -476,6 +477,8 @@ def run_dbt_marts_tests(contract: dict) -> dict:
     тестируется DBT_MARTS_TEST_SELECTOR (без mv_heavy — эти MV могут отсутствовать
     после DROP ... CASCADE при пересборке dds.dim_products/staging в DDS-DAG);
     при full_refresh=true тестируется весь tag:mart (включая mv_heavy).
+
+    Результаты каждого теста персистятся в control.dq_test_results (dq_context).
     """
     full_refresh = bool(contract.get('full_refresh') or False)
     selector = (
@@ -489,6 +492,12 @@ def run_dbt_marts_tests(contract: dict) -> dict:
         _dbt_vars(contract),
         timeout_seconds=DBT_MARTS_TIMEOUT_SECONDS,
         require_selector=True,
+        dq_context={
+            'dag_id': context['dag_id'],
+            'run_id': context['run_id'],
+            'batch_num': contract['batch_num'],
+            'layer': 'mart',
+        },
     )
 
 
