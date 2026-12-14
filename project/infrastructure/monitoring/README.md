@@ -96,11 +96,18 @@ allow-list `scheduler,executor,dagrun,dag,ti,pool,triggerer`
 Нюанс: `rate()` счётчика, первый sample которого уже содержит событие, равен 0 —
 панели длительностей/частот заполняются начиная со следующего прогона DAG.
 
-### cAdvisor — ограничение Docker Desktop
+### cAdvisor — ограничение containerd snapshotter
 
-На Rigel (Docker Desktop, containerd snapshotter) нет `overlayfs/layerdb`,
-cAdvisor не может создать контейнеры и отдаёт только root cgroup — панели
-«Контейнеры Docker» пустые. На MS-01 (Ubuntu, overlay2) работают полностью.
+Docker с containerd image store (`docker info` → `DriverStatus:
+io.containerd.snapshotter.v1`) не имеет `overlayfs/layerdb`: cAdvisor не может
+создать контейнеры и отдаёт только root cgroup — панели «Контейнеры Docker»
+пустые. Проверено 14.12 **на обоих стендах**: Rigel (Docker Desktop) и MS-01
+(Ubuntu 24.04, Docker CE, cgroup v2) — оба со snapshotter. На хостах с
+классическим overlay2-store панели заполняются полностью; переключение store
+на MS-01 не выполнялось (затронуло бы соседний проект `combine-*`).
+Поэтому панели контейнеров удалены из JSON дашборда (пустые графики на
+защите не нужны); scrape-job `cadvisor` оставлен нетронутым — метрики
+доступны ad-hoc-запросами и на хостах с классическим overlay2-store.
 Фильтр `name=~"/?(dwh-postgres|s3minio|instacart-.*)"` действует **на скрейпе**
 (`metric_relabel_configs: keep` в prometheus.yml) — серии соседних проектов
 MS-01 (`combine-*`) не копятся в TSDB; в Grafana тот же фильтр в панелях.
@@ -120,11 +127,17 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
    Range-панели агрегированы (`min by (dag_id)` staleness, `avg by (dag_id, layer)`
    pass rate): смена `run_id`/`batch_num` в лейблах gauge-метрик не рвёт линии
    и не дублирует легенду; instant-панели и алерты 3.3 работают с сырыми лейблами.
-2. **`infrastructure_health.json`** (uid `instacart-infra-health`): доступность
-   таргетов, PostgreSQL (соединения, cache hit, блокировки, checkpoints,
-   deadlocks, temp bytes, буферы), MinIO (здоровье, бакет, запросы, трафик,
-   ёмкость), Airflow (heartbeats, import errors, executor/pool slots, частоты и
-   длительности задач/DagRun), контейнеры (cAdvisor).
+2. **`infrastructure_health.json`** (uid `instacart-infra-health`, 46 панелей):
+   доступность таргетов, PostgreSQL (соединения, cache hit, блокировки,
+   checkpoints, deadlocks, temp bytes, буферы), MinIO (здоровье, бакет,
+   запросы, трафик, ёмкость), Airflow (heartbeats, import errors,
+   executor/pool slots, частоты и длительности задач/DagRun).
+   Панели контейнеров (cAdvisor) намеренно убраны с дашборда: оба стенда
+   (Rigel и MS-01) — Docker с containerd snapshotter, где cAdvisor отдаёт
+   только root cgroup, и пустые панели только вызывали бы вопросы.
+   Scrape-job `cadvisor` и сервис сохранены — метрики собираются в TSDB для
+   ad-hoc PromQL и хостов с классическим overlay2-store; JSON панелей
+   восстанавливается из истории git (коммиты `367857b` / `9aa37d1`).
 
 Технические колонки Prometheus (`__name__`, `instance`, `job`, `server`)
 исключаются transformation'ом `organize` **до** `merge`: иначе `merge` не
@@ -133,9 +146,10 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
 ## Верификация (Rigel, 14.12)
 
 - `docker compose config --quiet` — base / `--profile monitoring` / +datalens: OK.
-- Все 6 scrape-таргетов UP; 82 уникальных PromQL-выражения панелей проверены
+- Все 6 scrape-таргетов UP; 90 уникальных PromQL-выражения панелей проверены
   instant-запросами к Prometheus: 0 ошибок, пустые только легитимные
-  (нет DQ-провалов; cAdvisor на Docker Desktop).
+  (нет DQ-провалов; панели cAdvisor удалены с дашборда — containerd
+  snapshotter на обоих стендах).
 - Сквозной прогон `instacart_transform_v2` (batch 0): freshness warn-путь пройден,
   58 DQ-тестов записаны в `control.dq_test_results` (pass_rate=1), аудит в
   `control.dbt_runs`; метрики задач/DagRun видны в Prometheus.
