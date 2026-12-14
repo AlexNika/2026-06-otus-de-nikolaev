@@ -22,7 +22,7 @@ dbt run  --select tag:dds --vars '{"batch_num": 5}'   # побатчевый inc
 dbt test --select tag:mart
 ```
 
-**Smoke-first**: правки SQL сначала проверять на мини-фикстуре — `bash scripts/smoke_dbt.sh` из `project/` (БД `instacart_smoke`, ~1 мин, три режима: первый прогон / incremental батча 1 / full-refresh mart). Полные прогоны на 33.8M строк — только после smoke.
+**Smoke-first**: правки SQL сначала проверять на мини-фикстуре — `bash scripts/smoke_dbt.sh` из `project/` (БД `instacart_smoke`, ~1 мин: source freshness-гейт / первый прогон / incremental батча 1 / full-refresh mart). Полные прогоны на 33.8M строк — только после smoke.
 
 Правила:
 
@@ -30,6 +30,16 @@ dbt test --select tag:mart
 - Полный прогон mart — только с `--full-refresh` (меняются типы отношений, пересоздаются matview).
 - **Изменили SQL materialized_view-модели → обязателен `dbt run --full-refresh --select <model>+`**: обычный прогон делает лишь `REFRESH` старого определения (dbt-core #8862), изменение SQL молча не применяется.
 - Материализованные представления mart пересчитываются (`REFRESH`) на каждый прогон; уникальные индексы созданы через `indexes`-конфиг и позволяют в будущем делать `REFRESH ... CONCURRENTLY` без блокировок BI.
+
+### Свежесть источников (DQ-гейт)
+
+У `raw.orders` и `raw.order_products` в `models/staging/sources.yml` заданы `loaded_at_field: _load_dt` (проставляется `DEFAULT CURRENT_TIMESTAMP` при COPY из Airflow) и пороги: `warn_after` — 24 ч, `error_after` — 48 ч. Справочники статичны (грузятся один раз) — freshness для них намеренно не задан, dbt их пропускает.
+
+```bash
+dbt source freshness --select source:raw   # артефакт результата: target/sources.json
+```
+
+В пайплайне свежесть проверяет задача `check_source_freshness` DAG `instacart_transform_v2` **до** `dbt run` staging: `error` (exit 1) блокирует трансформацию и фиксирует `FAILED` в `control.dbt_runs`, `warn` (exit 0) — не блокирует. Селектор переопределяется env-переменной `DBT_FRESHNESS_SELECTOR`. Повторный прогон трансформации после простоя >48 ч требует идемпотентной перезагрузки батча через `instacart_batch_load_v2` (или осознанной правки порогов в `sources.yml`).
 
 ---
 

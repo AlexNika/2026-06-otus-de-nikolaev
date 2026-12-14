@@ -88,6 +88,7 @@ models:
           - accepted_values:
               arguments:
                 values: [true, false]
+                quote: false
 
       - name: first_order_date
         description: "Earliest order date of the user across all batches"
@@ -204,6 +205,7 @@ models:
           - accepted_values:
               arguments:
                 values: [true, false]
+                quote: false
 
       - name: src_source
         data_tests:

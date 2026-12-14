@@ -124,10 +124,9 @@ def run_dbt(
     executable = shutil.which(DBT_EXECUTABLE) or DBT_EXECUTABLE
     vars_json_value = vars_json(dbt_vars)
 
-    cmd = [
-        executable,
-        subcommand,
-    ]
+    # Подкоманда может быть многословной ('source freshness'):
+    # shlex.split передаёт слова отдельными аргументами CLI.
+    cmd = [executable, *shlex.split(subcommand)]
 
     if full_refresh:
         cmd.append('--full-refresh')

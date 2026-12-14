@@ -2,9 +2,9 @@
 # Smoke-прогон dbt на маленьком куске данных (БД instacart_smoke, мини-фикстура).
 # Точка входа для верификации любых правок SQL-моделей ДО полных прогонов.
 # Запуск из project/:  bash scripts/smoke_dbt.sh
-# Шаги: DDL + батч 0 -> dbt build --full-refresh (чистое пересоздание) ->
-# батч 1 -> dbt build (incremental delete+insert) -> dbt build --full-refresh
-# tag:mart (пересоздание MV) -> проверка покрытия всех 4 сегментов.
+# Шаги: DDL + батч 0 -> source freshness (DQ-гейт) -> dbt build --full-refresh
+# (чистое пересоздание) -> батч 1 -> dbt build (incremental delete+insert) ->
+# dbt build --full-refresh tag:mart (пересоздание MV) -> проверка покрытия всех 4 сегментов.
 # Пороги сегментации понижены smoke-vars, чтобы на 5 пользователях фикстуры
 # покрыть все 4 сегмента (Champions/Loyal/Regular/Occasional / At Risk).
 set -euo pipefail
@@ -25,6 +25,8 @@ $COMPOSE exec -T dwh-postgres psql -U instacart -d postgres -tAc \
 
 $PSQL -d instacart_smoke < scripts/init.sql
 $PSQL -d instacart_smoke -v load_batch1=false < tests/fixtures/seed_raw.sql
+# DQ-гейт свежести raw (как в instacart_transform_v2): фикстура свежая (_load_dt = now()).
+$DBT source freshness $DBT_DIRS --select source:raw --vars "{\"batch_num\": 0}"
 $DBT build $DBT_DIRS --full-refresh --vars "{\"batch_num\": 0, $SMOKE_VARS}"
 
 $PSQL -d instacart_smoke -v load_batch1=true < tests/fixtures/seed_raw.sql

@@ -24,19 +24,25 @@ DAG: instacart_transform_v2
     1. Читает Variable.
     2. Сверяет контракт с raw.load_log.
     3. Проверяет, что справочники загружены.
-    4. Запускает:
+    4. DQ-гейт свежести raw-слоя:
+        dbt source freshness --select source:raw --vars '{"batch_num": N}'
+       Пороги по _load_dt (warn 24 ч / error 48 ч) — в models/staging/sources.yml.
+       error (exit 1) блокирует staging-трансформацию; warn (exit 0) — не блокирует.
+       Справочники статичны, freshness для них не задан и не проверяется.
+    5. Запускает:
         dbt run  --select staging --vars '{"batch_num": N}'
         dbt test --select staging source:* --vars '{"batch_num": N}'
        Staging-вьюхи не содержат батч-фильтра и показывают весь raw-срез;
        --vars batch_num для staging сейчас no-op и передаётся на вырост —
        для будущего marts-слоя (incremental).
-    5. Пишет результат в control.dbt_runs.
+    6. Пишет результат в control.dbt_runs.
 
 Примечание:
     Селектор тестов по умолчанию включает `source:*`, чтобы контролировать
     и сырой слой. Если это будет слишком тяжело по времени, можно задать
     переменные окружения:
         DBT_TEST_SELECTOR=staging
+        DBT_FRESHNESS_SELECTOR=source:raw   # какие источники проверять на свежесть
         DBT_THREADS=<N>   # >0 → добавить `--threads N` к dbt run/test;
                           # не задан/0 → threads из dbt/profiles.yml (поведение не меняется)
 """
@@ -80,6 +86,11 @@ DBT_RUN_SELECTOR = os.getenv('DBT_RUN_SELECTOR', 'staging')
 # По умолчанию тестируем и staging, и sources.
 # Если нужно быстрее — переопределите через env: DBT_TEST_SELECTOR=staging
 DBT_TEST_SELECTOR = os.getenv('DBT_TEST_SELECTOR', 'staging source:*')
+
+# Какие источники проверяем на свежесть (dbt source freshness).
+# source:raw охватывает orders и order_products; справочники без freshness
+# в sources.yml пропускаются самим dbt.
+DBT_FRESHNESS_SELECTOR = os.getenv('DBT_FRESHNESS_SELECTOR', 'source:raw')
 
 
 default_args = make_default_args()
@@ -156,6 +167,20 @@ def check_batch_contract(**context) -> dict:
 
 
 @task
+def check_source_freshness(contract: dict) -> dict:
+    """
+    DQ-гейт свежести raw-слоя перед staging-трансформацией.
+
+    dbt source freshness по _load_dt (пороги warn 24 ч / error 48 ч
+    в models/staging/sources.yml). error → exit 1 → задача падает,
+    staging не запускается, аудит фиксирует FAILED и роняет DagRun.
+    warn → exit 0 → трансформация продолжается.
+    """
+    batch_num = as_int(contract['batch_num'], 'contract.batch_num')
+    return run_dbt('source freshness', DBT_FRESHNESS_SELECTOR, {'batch_num': batch_num})
+
+
+@task
 def run_dbt_staging(contract: dict) -> dict:
     """ Запускает dbt run для staging. """
     batch_num = as_int(contract['batch_num'], 'contract.batch_num')
@@ -181,7 +206,7 @@ def run_dbt_tests(contract: dict) -> dict:
     return run_dbt('test', DBT_TEST_SELECTOR, {'batch_num': batch_num})
 
 
-_AUDITED_TASKS = ('check_batch_contract', 'run_dbt_staging', 'run_dbt_tests')
+_AUDITED_TASKS = ('check_batch_contract', 'check_source_freshness', 'run_dbt_staging', 'run_dbt_tests')
 
 
 @task(trigger_rule=TriggerRule.ALL_DONE)
@@ -208,6 +233,7 @@ def log_dbt_result(**context) -> dict:
 
     dbt_vars_json = vars_json({'batch_num': batch_num})
     dbt_command = (
+        f'dbt source freshness --select {DBT_FRESHNESS_SELECTOR} --vars {dbt_vars_json}; '
         f'dbt run --select {DBT_RUN_SELECTOR} --vars {dbt_vars_json}; '
         f'dbt test --select {DBT_TEST_SELECTOR} --vars {dbt_vars_json}'
     )
@@ -258,17 +284,18 @@ def log_dbt_result(**context) -> dict:
 )
 def instacart_transform_v2_dag():
     contract = check_batch_contract()
+    freshness = check_source_freshness(contract)
     run = run_dbt_staging(contract)
     tests = run_dbt_tests(contract)
     log = log_dbt_result()
 
-    # dbt test — только после успешного dbt run; аудит — при любом исходе.
-    # Рёбра contract→run и contract→tests возникают неявно из передачи XComArg,
-    # поэтому набор рёбер идентичен исходным четырём `>> log`.
+    # Свежесть raw — DQ-гейт перед dbt run; dbt test — только после успешного
+    # dbt run; аудит — при любом исходе. Рёбра contract→run и contract→tests
+    # возникают неявно из передачи XComArg.
     # noinspection PyStatementEffect,PyTypeChecker
-    contract >> run >> tests  # type: ignore[arg-type]
+    contract >> freshness >> run >> tests  # type: ignore[arg-type]
     # noinspection PyStatementEffect,PyTypeChecker
-    [contract, run, tests] >> log  # type: ignore[arg-type]
+    [contract, freshness, run, tests] >> log  # type: ignore[arg-type]
 
 
 instacart_transform_v2_instance = instacart_transform_v2_dag()
