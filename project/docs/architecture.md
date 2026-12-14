@@ -16,10 +16,10 @@
 
 | Стейкхолдер | Бизнес-вопросы | Целевые витрины (`mart.*`) |
 |---|---|---|
-| **Операционный директор / Логистика** | В какие дни недели и часы пиковая нагрузка на сборку и доставку? Как меняется средний размер корзины в будни и выходные? | `fct_hourly_order_patterns`, `fct_daily_orders_kpi` *(план)*, `fct_orders_enriched` |
+| **Операционный директор / Логистика** | В какие дни недели и часы пиковая нагрузка на сборку и доставку? Как меняется средний размер корзины в будни и выходные? | `fct_hourly_order_patterns`, `fct_daily_orders_kpi`, `fct_orders_enriched` |
 | **Категорийный менеджер** | Какие департаменты и полки формируют основной объём? Какие товары покупают чаще всего, а какие — чаще всего повторно? Что кладут в корзину первым (якорные товары)? | `fct_department_summary`, `fct_aisle_summary`, `fct_product_popularity`, `fct_reorder_summary`, `fct_cart_position_analysis` |
-| **Маркетолог / CRM** | Какие сегменты клиентов существуют? Как растёт размер корзины по мере лояльности клиента? Как ведёт себя когортное удержание? | `dim_users`, `fct_user_order_history`, `fct_user_retention`, `fct_user_segments` *(план)* |
-| **Продуктовый аналитик / Мерчендайзинг** | Какие товары чаще всего покупают вместе для кросс-продаж и рекомендаций «с этим товаром берут»? | `fct_product_cooccurrence` (с планом добавления `confidence` и `lift`) |
+| **Маркетолог / CRM** | Какие сегменты клиентов существуют? Как растёт размер корзины по мере лояльности клиента? Как ведёт себя когортное удержание? | `dim_users`, `fct_user_order_history`, `fct_user_retention`, `fct_user_segments` |
+| **Продуктовый аналитик / Мерчендайзинг** | Какие товары чаще всего покупают вместе для кросс-продаж и рекомендаций «с этим товаром берут»? | `fct_product_cooccurrence` (`support`, `confidence`, `lift`) |
 | **Инженер данных / Поддержка** | Все ли батчи загружены без потерь? Сколько длится пайплайн? Проходят ли тесты качества данных? Хватает ли ресурсов БД? | `raw.load_log`, `control.dbt_runs`, `control.dq_test_results` *(план)*, Grafana |
 
 ---
@@ -71,7 +71,7 @@ Kaggle CSV ──▶ data_preparation.py ──▶ MinIO (instacart-bucket: refe
                                     PostgreSQL: dds.*      (Star Schema: 2 incremental facts + 3 dims, вкл. SCD2 dim_users)
                                               │
                                               ▼  [Airflow: instacart_marts_transform_v2]
-                                    PostgreSQL: mart.*     (5 dim views + 3 incremental facts + 8+ materialized views)
+                                    PostgreSQL: mart.*     (5 dim views + 4 incremental facts + 9 materialized views)
                                               │
                       ┌───────────────────────┴───────────────────────┐
                       ▼                                               ▼
@@ -84,6 +84,20 @@ Kaggle CSV ──▶ data_preparation.py ──▶ MinIO (instacart-bucket: refe
 - **Контрактная оркестрация**: каждый downstream DAG проверяет не только Airflow Variable `instacart_last_batch`, но и фактический источник правды — `raw.load_log` и статус upstream-прогона в `control.dbt_runs`. Сквозной оркестратор (`instacart_orchestrator_v2`) использует `deferrable=True`, `fail_when_dag_is_paused=True`, per-stage таймауты (1/2/2/9 ч) и параметр `start_from`.
 - **Гибридная материализация `mart`**: детальные факты — `incremental (delete+insert)` с индексами через макрос `ensure_index`; кросс-батчевые витрины — `materialized_view` с уникальными индексами; справочники — `view`.
 - **Единый источник конфигурации**: единственный `project/.env` подключается через `include[].env_file` в `infrastructure/docker-compose.yaml` без конфликта с внутренними переменными DataLens.
+
+### Топология развёртывания и цикл разработки
+
+| Контур | Хост / ОС | Ресурсы | Назначение |
+|---|---|---|---|
+| **Рабочая инфраструктура (Full DWH Stack)** | Сервер **MS-01** (MinisForum MS-01, Ubuntu Server 24.04.5) | Intel Core i9 (24 потока), 64 GB RAM | Постоянная работа Docker-стека (`dwh-postgres`, `s3minio`, `airflow-*`, `datalens`), полный прогон 30 батчей (33.8M строк) и аналитические витрины |
+| **Среда разработки и локальных проверок** | Локальный ПК **Rigel** (Windows 11 + Docker в WSL2) | Intel Core i5-8500 (6 CPU), 32 GB RAM (WSL2 VM: 6 CPU / 16 GB) | Разработка DAG-ов/SQL/тестов, локальный запуск `testcontainers`, unit-тестов и smoke-скриптов (`scripts/smoke_dbt.sh` на `instacart_smoke`) |
+
+- **Доставка кода на сервер**: изменения разрабатываются и проверяются локально на Rigel, проходят Pull Request и merge в `master`, после чего доставляются на MS-01 через `git pull`.
+- **Тюнинг PostgreSQL / dbt на MS-01** (в локальном серверном `.env`): `shared_buffers=16GB`, `effective_cache_size=32GB`, `work_mem=128MB`, `maintenance_work_mem=4GB`, `shm_size=8gb`, `max_parallel_workers=12`, `max_parallel_workers_per_gather=4`, `DBT_THREADS=4`.
+- **Замеры полного прогона на MS-01 (30 батчей, 3.35M заказов / 33.82M позиций)**:
+  - Загрузка батча в `raw.*` (`COPY` из MinIO): **5.66 с** в среднем (весь `batch_load` DagRun — **9.9 с**).
+  - Послойные per-batch трансформации + тесты: `staging` **29.4 с**, `dds` **58.2 с**, `mart` (без `tag:mv_heavy`) **33.4 с** в среднем.
+  - Финальный `full_refresh` всех 18 витрин `mart.*` (включая 6 тяжёлых `tag:mv_heavy`) + 161 dbt-тест на 33.82M строках: **129.8 с** (сборка моделей — **97.6 с**, тесты — **25.2 с**; `fct_product_cooccurrence` — **75.9 с** против **16м 05с** на WSL2, ускорение **×12.7**).
 
 ---
 
