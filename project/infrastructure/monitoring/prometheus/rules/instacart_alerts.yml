@@ -1,0 +1,135 @@
+# Правила алертинга Prometheus (TODO 3.3).
+# Контракт имён метрик — monitoring/README.md (postgres-exporter queries.yaml,
+# statsd-exporter mappings.yml). Три категории из TODO:
+#   1) падение DAG / загрузки батча (control.dbt_runs / raw.load_log);
+#   2) провал DQ-теста (failures > 0);
+#   3) недоступность dwh-postgres / s3minio / airflow-scheduler.
+#
+# Нюансы, учтённые в expr (см. README «Нотатки для алертинга»):
+#   * instacart_dbt_last_run_success == 0 зажигается и на СТАРОЙ последней строке
+#     FAILED (архивный v1-DAG, прогон прошлых дней). Поэтому: фильтр по активным
+#     *_v2 dag_id + guard по staleness (age_seconds < 24 ч). Алерт сам гаснет при
+#     следующем успешном прогоне (DISTINCT ON берёт свежую строку).
+#   * load_last_success{operation="load_reference"} = 0 при status="skipped" —
+#     нормальный идемпотентный пропуск справочников, НЕ авария. Алерт только по
+#     operation="load_batch".
+#   * Метрики нарушений с GROUP BY (dbt_failures_24h, dq_failures_latest)
+#     ОТСУТСТВУЮТ, когда нарушений нет. dq_failures_latest_failures > 0 корректно
+#     не срабатывает на absent-ряде; отдельный or vector(0) здесь не нужен.
+#   * rate() счётчика heartbeat: при мёртвом scheduler счётчик замирает →
+#     rate[5m] = 0. for: 2m гасит ложные срабатывания на старте приёмника
+#     (первый sample счётчика ещё не даёт rate).
+#
+# Валидация: promtool check rules (в контейнере prometheus).
+# Применение: POST /-/reload (--web.enable-lifecycle) или пересоздание контейнера.
+groups:
+  # --- 1. Падение DAG / загрузки батча --------------------------------------
+  - name: instacart_pipeline
+    rules:
+      - alert: DbtRunFailed
+        # Последний прогон активного *_v2 DAG FAILED и ему менее 24 ч.
+        # success и age_seconds — колонки одной строки instacart_dbt_last_run
+        # (одинаковый набор лейблов), поэтому `and` матчится по dag_id/run_id.
+        expr: 'instacart_dbt_last_run_success{dag_id=~"instacart_.*_v2"} == 0 and instacart_dbt_last_run_age_seconds{dag_id=~"instacart_.*_v2"} < 86400'
+        for: 2m
+        labels:
+          severity: critical
+          category: pipeline
+        annotations:
+          summary: 'DAG {{ $labels.dag_id }}: последний прогон FAILED'
+          description: 'control.dbt_runs: последний прогон DAG {{ $labels.dag_id }} (run_id={{ $labels.run_id }}, батч={{ $labels.batch_num }}) завершился FAILED менее 24 ч назад. Проверь логи Airflow и таблицу control.dbt_runs.'
+
+      - alert: BatchLoadFailed
+        # Последняя загрузка батча (operation=load_batch) FAILED, менее 24 ч.
+        # load_reference со skipped=0 сюда не попадает (фильтр по operation).
+        expr: 'instacart_load_last_success{operation="load_batch"} == 0 and instacart_load_last_age_seconds{operation="load_batch"} < 86400'
+        for: 2m
+        labels:
+          severity: critical
+          category: pipeline
+        annotations:
+          summary: 'Загрузка батча {{ $labels.batch_num }} FAILED'
+          description: 'raw.load_log: последняя загрузка батча {{ $labels.batch_num }} (status={{ $labels.status }}) провалена менее 24 ч назад. Проверь DAG instacart_batch_load_v2 и raw.load_log.'
+
+  # --- 2. Провал DQ-теста ----------------------------------------------------
+  - name: instacart_dq
+    rules:
+      - alert: DqTestFailed
+        # failures > 0 — прямое условие TODO. Ряд присутствует только когда
+        # v_dq_latest_failures отдаёт fail/warn-строки последнего прогона;
+        # при чистом прогоне метрика absent → алерт не срабатывает и гаснет.
+        expr: 'instacart_dq_failures_latest_failures > 0'
+        for: 1m
+        labels:
+          severity: critical
+          category: dq
+        annotations:
+          summary: 'DQ-тест {{ $labels.test_name }}: {{ $value }} проваленных строк'
+          description: 'Слой {{ $labels.layer }}, DAG {{ $labels.dag_id }}, модель {{ $labels.model_name }}, батч {{ $labels.batch_num }}: status={{ $labels.status }}, failures={{ $value }}. См. control.dq_test_results / v_dq_latest_failures.'
+
+      - alert: DqTestError
+        # Тесты со статусом error (failures=0, не выполнялись) — отдельный
+        # warning: DQ-проверка фактически не прошла, но это не «провал строк».
+        expr: 'instacart_dq_latest_tests_error > 0'
+        for: 1m
+        labels:
+          severity: warning
+          category: dq
+        annotations:
+          summary: 'DQ: {{ $value }} тест(ов) со статусом error в слое {{ $labels.layer }}'
+          description: 'DAG {{ $labels.dag_id }}, слой {{ $labels.layer }}, батч {{ $labels.batch_num }}: тесты не выполнились (error). См. control.dq_test_results.'
+
+  # --- 3. Недоступность сервисов ---------------------------------------------
+  - name: instacart_availability
+    rules:
+      - alert: DwhPostgresDown
+        # pg_up=0 — exporter жив, но БД не отвечает; up{job=postgres}=0 —
+        # недоступен сам postgres-exporter (тогда pg_up absent). `or` покрывает оба.
+        expr: 'pg_up == 0 or up{job="postgres"} == 0'
+        for: 1m
+        labels:
+          severity: critical
+          category: availability
+          service: dwh-postgres
+        annotations:
+          summary: 'DWH PostgreSQL недоступен'
+          description: 'pg_up=0 (postgres-exporter не может подключиться к dwh-postgres) или up{job="postgres"}=0 (exporter недоступен). Проверь контейнеры dwh-postgres и instacart-postgres-exporter.'
+
+      - alert: MinioDown
+        # Scrape job minio-cluster не отвечает → MinIO недоступен.
+        expr: 'up{job="minio-cluster"} == 0'
+        for: 1m
+        labels:
+          severity: critical
+          category: availability
+          service: s3minio
+        annotations:
+          summary: 'MinIO (s3minio) недоступен'
+          description: 'Scrape job minio-cluster не отвечает (up=0) более 1 мин. Проверь контейнер s3minio и endpoint /minio/v2/metrics/cluster.'
+
+      - alert: MinioDegraded
+        # MinIO доступен (up=1), но кластер не здоров: health_status 0=DEGRADED
+        # (ноды/диски offline). Warning, гасится inhibit-правилом при MinioDown.
+        expr: 'minio_cluster_health_status == 0'
+        for: 2m
+        labels:
+          severity: warning
+          category: availability
+          service: s3minio
+        annotations:
+          summary: 'MinIO (s3minio) деградировал'
+          description: 'minio_cluster_health_status=0 (DEGRADED) более 2 мин: кластер доступен, но не здоров (ноды/диски offline). Проверь s3minio.'
+
+      - alert: AirflowSchedulerDown
+        # Scheduler шлёт heartbeat ~раз в 5 с; rate[5m]=0 более 2 мин → мёртв.
+        # Требует живого statsd-exporter (приёмника): если он недоступен,
+        # метрика absent и алерт не срабатывает — это видно по up{job="airflow-statsd"}.
+        expr: 'rate(airflow_scheduler_heartbeat[5m]) == 0'
+        for: 2m
+        labels:
+          severity: critical
+          category: availability
+          service: airflow-scheduler
+        annotations:
+          summary: 'Airflow scheduler: heartbeat остановлен'
+          description: 'rate(airflow_scheduler_heartbeat[5m])=0 более 2 мин — scheduler не шлёт heartbeat. Проверь контейнер airflow-scheduler и statsd-exporter (приёмник метрик).'

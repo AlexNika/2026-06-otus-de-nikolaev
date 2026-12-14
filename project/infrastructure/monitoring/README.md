@@ -1,8 +1,8 @@
-# Мониторинг: Prometheus + Grafana (TODO 3.1–3.2)
+# Мониторинг: Prometheus + Grafana + Alertmanager (TODO 3.1–3.3)
 
 Наблюдаемость инфраструктуры, DWH, ETL-пайплайнов и качества данных.
-Правила алертинга — TODO 3.3 (отдельная сессия); этот README фиксирует контракт
-имён метрик, на который они будут опираться.
+Алертинг (3.3): правила Prometheus (3 категории) + Alertmanager + дашборд Grafana.
+Контракт имён метрик, на который опираются правила, — ниже.
 
 ## Состав и запуск
 
@@ -13,6 +13,7 @@
 | postgres-exporter | `prometheuscommunity/postgres-exporter:v0.17.1` | — (внутри сети) | `monitoring` |
 | statsd-exporter | `prom/statsd-exporter:v0.28.0` | `127.0.0.1:9125/udp` | **без профиля** |
 | cAdvisor | `gcr.io/cadvisor/cadvisor:v0.52.1` | — (8080 внутри сети) | `monitoring` |
+| Alertmanager | `prom/alertmanager:v0.28.1` | `9093` (`ALERTMANAGER_PORT`) | `monitoring` |
 
 ```bash
 cd project/infrastructure
@@ -138,10 +139,75 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
    Scrape-job `cadvisor` и сервис сохранены — метрики собираются в TSDB для
    ad-hoc PromQL и хостов с классическим overlay2-store; JSON панелей
    восстанавливается из истории git (коммиты `367857b` / `9aa37d1`).
+3. **`alerts_overview.json`** (uid `instacart-alerts`, TODO 3.3): сводка
+   firing/pending по severity, таблицы активных и ожидающих алертов, история
+   firing по severity. Источник — встроенная метрика Prometheus `ALERTS`
+   (`alertstate="firing"|"pending"`), поэтому дашборд работает даже без
+   Alertmanager (правила оцениваются, `ALERTS` пишется всегда).
 
 Технические колонки Prometheus (`__name__`, `instance`, `job`, `server`)
 исключаются transformation'ом `organize` **до** `merge`: иначе `merge` не
 склеивает ряды разных запросов (ключ соединения включает `__name__`).
+
+## Алертинг (TODO 3.3)
+
+Правила Prometheus (`monitoring/prometheus/rules/instacart_alerts.yml`,
+`rule_files` в `prometheus.yml`, mount `/etc/prometheus/rules`) + Alertmanager
+(`monitoring/alertmanager/alertmanager.yml`) + дашборд Grafana `instacart-alerts`.
+Три категории из TODO: падение DAG/загрузок, провал DQ, недоступность сервисов.
+
+| Алерт | Категория | Severity | Условие |
+|---|---|---|---|
+| `DbtRunFailed` | pipeline | critical | последний прогон активного `*_v2` DAG FAILED и ему < 24 ч (`dbt_last_run_success==0 and dbt_last_run_age_seconds<86400`) |
+| `BatchLoadFailed` | pipeline | critical | последняя загрузка батча FAILED < 24 ч (`load_last_success{operation="load_batch"}==0 and age<86400`) |
+| `DqTestFailed` | dq | critical | `dq_failures_latest_failures > 0` (проваленные строки DQ-теста) |
+| `DqTestError` | dq | warning | `dq_latest_tests_error > 0` (тесты не выполнились, status=error) |
+| `DwhPostgresDown` | availability | critical | `pg_up==0 or up{job="postgres"}==0` (БД или exporter недоступны) |
+| `MinioDown` | availability | critical | `up{job="minio-cluster"}==0` (MinIO не отвечает на скрейп) |
+| `MinioDegraded` | availability | warning | `minio_cluster_health_status==0` (доступен, но DEGRADED) |
+| `AirflowSchedulerDown` | availability | critical | `rate(airflow_scheduler_heartbeat[5m])==0` более 2 мин |
+
+Учтённые нюансы (см. «Контракты метрик» ниже):
+- **Stale FAILED**: `dbt_last_run_success==0` зажигается и на архивной строке.
+  Правило фильтрует активные `dag_id=~"instacart_.*_v2"` + guard `age_seconds<86400`
+  (24 ч). Алерт сам гаснет при следующем успешном прогоне (DISTINCT ON берёт свежую
+  строку). Tradeoff: постоянно падающий DAG без прогонов > 24 ч перестаёт алертить
+  (покрывается отдельным staleness-алертом при необходимости — вне 3.3).
+- **load_reference skipped=0** — не авария: `BatchLoadFailed` только по
+  `operation="load_batch"`.
+- **Absent-метрики нарушений**: `dq_failures_latest_failures` отсутствует при чистом
+  прогоне → `>0` корректно не срабатывает и гаснет (отдельный `or vector(0)` не нужен).
+- **rate heartbeat**: при мёртвом scheduler счётчик замирает → `rate[5m]=0`;
+  `for: 2m` гасит ложное срабатывание на старте приёмника (первый sample ещё не даёт
+  rate). Требует живого statsd-exporter: если он недоступен, метрика absent —
+  это видно по `up{job="airflow-statsd"}` на Infrastructure Health.
+
+**Alertmanager**: route `group_by=[alertname,category]`, group_wait 30s,
+group_interval 5m, repeat_interval 4h. Ингибиция: critical гасит warning в той же
+category/service (`DqTestFailed`→`DqTestError`, `MinioDown`→`MinioDegraded`).
+Receiver по умолчанию — **null** (без внешней отправки): алерты видны в UI/API,
+секретов не требуется. Канал (webhook/email; Telegram — через webhook-relay)
+подключается правкой `alertmanager.yml` (примеры в комментариях файла).
+Alertmanager НЕ интерполирует `.env` — секреты вписываются в конфиг (не коммитить).
+
+**Где смотреть**: Prometheus `http://localhost:9090/alerts`, Alertmanager
+`http://localhost:9093`, Grafana `http://localhost:3000/d/instacart-alerts`.
+Если Alertmanager недоступен, правила всё равно оцениваются, а firing-алерты
+видны через метрику `ALERTS` (дашборд Grafana) — pipeline не ломается.
+
+**Применение изменений**: `POST /-/reload` (`--web.enable-lifecycle`) или
+пересоздание контейнера prometheus. Правила валидируются `promtool check rules`.
+
+**Unit-тесты правил**: `monitoring/prometheus/tests/instacart_alerts_test.yml`
+(`promtool test rules`) — 10 сценариев: fire/resolve, staleness-guard, v2-фильтр,
+operation-фильтр, absent DQ, rate heartbeat (заморозка vs рост). Каталог `tests/`
+НЕ монтируется в Prometheus (glob `rules/*.yml` не подхватывает тест как правило).
+Запуск:
+```bash
+cd infrastructure/monitoring/prometheus
+docker run --rm --entrypoint promtool -v "$PWD:/prom:ro" \
+  prom/prometheus:v3.5.0 test rules /prom/tests/instacart_alerts_test.yml
+```
 
 ## Верификация (Rigel, 14.12)
 
@@ -156,6 +222,20 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
 - Маппинг statsd проверен синтетической UDP-инжекцией и реальным прогоном.
 - Рендер обоих дашбордов проверен в браузере (Grafana 12.1.0).
 
+### Алертинг (3.3)
+
+- `promtool check rules` — SUCCESS, 8 правил; `promtool check config` — valid;
+  `amtool check-config` — SUCCESS (route, 1 inhibit, 1 receiver).
+- `promtool test rules tests/instacart_alerts_test.yml` — SUCCESS, 10 сценариев
+  (fire/resolve, staleness-guard, v2-фильтр, operation-фильтр, absent DQ, rate heartbeat).
+- Live: `DbtRunFailed` firing на реальном провале `instacart_marts_transform_v2`
+  (FAILED, age ~20.7 ч < 24 ч) и доставлен в Alertmanager (active); остальные 7
+  правил inactive — ложных срабатываний на здоровом стеке нет.
+- 7 PromQL-выражений дашборда `instacart-alerts` — 0 ошибок; метрика `ALERTS`
+  отдаёт firing-алерт; дашборд provisioned (10 панелей) и отрендерен в браузере
+  (Firing=1/Critical=1, таблица `DbtRunFailed critical pipeline marts batch 6`).
+- PyCharm inspections: 0 проблем по 6 новым/изменённым файлам.
+
 ## Деплой на MS-01 после merge
 
 По правилу AGENTS.md все команды compose на MS-01 — строго с
@@ -164,16 +244,20 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
 ```bash
 cd /opt/instacart-dwh && git pull
 # до up -d: проверить /opt/instacart-dwh/project/.env — при желании выставить
-# GRAFANA_ADMIN_PASSWORD (дефолт admin) и убедиться, что порты 3000/9090
+# GRAFANA_ADMIN_PASSWORD (дефолт admin) и убедиться, что порты 3000/9090/9093
 # не заняты соседними combine-* контейнерами:
-docker ps --format '{{.Names}} {{.Ports}}' | grep -E '3000|9090'
+docker ps --format '{{.Names}} {{.Ports}}' | grep -E '3000|9090|9093'
 docker compose -f /opt/instacart-dwh/project/infrastructure/docker-compose.yaml --profile monitoring up -d
 ```
 
 Пересоздаст airflow-контейнеры (новые env метрик) и s3minio (public metrics).
-`scripts/init.sql` не менялся — применять не нужно.
+Алертинг (3.3): поднимется alertmanager (порт 9093), prometheus пересоздастся
+с mount правил (`monitoring/prometheus/rules`); Grafana подхватит дашборд
+`instacart-alerts` provisioning'ом. `scripts/init.sql` не менялся — применять не нужно.
 
-## Нотатки для алертинга (TODO 3.3)
+## Контракты метрик, учтённые в алертинге (3.3)
+
+Правила `instacart_alerts.yml` опираются на эти контракты (реализовано в 3.3):
 
 - `instacart_dbt_last_run_success == 0` зажигается и на **старой** последней
   строке FAILED (например, архивный v1-DAG или неудачный прогон прошлых дней

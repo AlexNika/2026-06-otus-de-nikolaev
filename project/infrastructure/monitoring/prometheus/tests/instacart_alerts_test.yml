@@ -1,0 +1,221 @@
+# Unit-тесты правил алертинга (promtool test rules). TODO 3.3.
+# НЕ монтируется в Prometheus (каталог tests/ вне mount rules/) — glob
+# rule_files=/etc/prometheus/rules/*.yml не подхватывает этот файл как правило.
+#
+# Запуск (из каталога infrastructure/monitoring/prometheus):
+#   promtool test rules tests/instacart_alerts_test.yml
+# или в контейнере (mount всего каталога prometheus):
+#   docker run --rm -v "$PWD:/prom:ro" prom/prometheus:v3.5.0 \
+#     promtool test rules /prom/tests/instacart_alerts_test.yml
+#
+# Проверяет: fire/resolve, staleness-guard (age<24ч), фильтр активных *_v2,
+# operation=load_batch (skipped справочников не авария), absent-метрики DQ,
+# rate heartbeat (заморозка vs рост). Лейблы input_series минимальны —
+# exp_labels совпадают с ними + labels правила (job/instance не добавляются).
+rule_files:
+  - ../rules/instacart_alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # --- DbtRunFailed: fire (FAILED+recent v2) → resolve (SUCCESS) -------------
+  - interval: 15s
+    input_series:
+      - series: 'instacart_dbt_last_run_success{dag_id="instacart_marts_transform_v2",run_id="r1",status="FAILED",batch_num="6"}'
+        values: '0+0x16 1+0x8'   # 0 до 4m (FAILED), затем 1 (SUCCESS)
+      - series: 'instacart_dbt_last_run_age_seconds{dag_id="instacart_marts_transform_v2",run_id="r1",status="FAILED",batch_num="6"}'
+        values: '100+0x24'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DbtRunFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              category: pipeline
+              dag_id: instacart_marts_transform_v2
+              run_id: r1
+              status: FAILED
+              batch_num: "6"
+            exp_annotations:
+              summary: 'DAG instacart_marts_transform_v2: последний прогон FAILED'
+              description: 'control.dbt_runs: последний прогон DAG instacart_marts_transform_v2 (run_id=r1, батч=6) завершился FAILED менее 24 ч назад. Проверь логи Airflow и таблицу control.dbt_runs.'
+      - eval_time: 5m
+        alertname: DbtRunFailed
+        exp_alerts: []   # SUCCESS → алерт разрешился
+
+  # --- DbtRunFailed: NO fire (SUCCESS / ancient FAILED / архивный v1) --------
+  - interval: 15s
+    input_series:
+      - series: 'instacart_dbt_last_run_success{dag_id="instacart_transform_v2",run_id="r2",status="SUCCESS",batch_num="0"}'
+        values: '1+0x20'
+      - series: 'instacart_dbt_last_run_age_seconds{dag_id="instacart_transform_v2",run_id="r2",status="SUCCESS",batch_num="0"}'
+        values: '100+0x20'
+      # FAILED, но старше 24 ч (age 90000 > 86400) — staleness-guard гасит
+      - series: 'instacart_dbt_last_run_success{dag_id="instacart_dds_transform_v2",run_id="r3",status="FAILED",batch_num="6"}'
+        values: '0+0x20'
+      - series: 'instacart_dbt_last_run_age_seconds{dag_id="instacart_dds_transform_v2",run_id="r3",status="FAILED",batch_num="6"}'
+        values: '90000+0x20'
+      # архивный v1 (без _v2) FAILED recent — фильтр dag_id=~"instacart_.*_v2" гасит
+      - series: 'instacart_dbt_last_run_success{dag_id="instacart_transform",run_id="r4",status="FAILED",batch_num="0"}'
+        values: '0+0x20'
+      - series: 'instacart_dbt_last_run_age_seconds{dag_id="instacart_transform",run_id="r4",status="FAILED",batch_num="0"}'
+        values: '100+0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DbtRunFailed
+        exp_alerts: []
+
+  # --- BatchLoadFailed: fire (load_batch failed), skipped справочников не авария
+  - interval: 15s
+    input_series:
+      - series: 'instacart_load_last_success{operation="load_batch",batch_num="3",status="failed"}'
+        values: '0+0x20'
+      - series: 'instacart_load_last_age_seconds{operation="load_batch",batch_num="3",status="failed"}'
+        values: '100+0x20'
+      # load_reference skipped: success=0, но operation != load_batch → не алертим
+      - series: 'instacart_load_last_success{operation="load_reference",batch_num="-1",status="skipped"}'
+        values: '0+0x20'
+      - series: 'instacart_load_last_age_seconds{operation="load_reference",batch_num="-1",status="skipped"}'
+        values: '100+0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BatchLoadFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              category: pipeline
+              operation: load_batch
+              batch_num: "3"
+              status: failed
+            exp_annotations:
+              summary: 'Загрузка батча 3 FAILED'
+              description: 'raw.load_log: последняя загрузка батча 3 (status=failed) провалена менее 24 ч назад. Проверь DAG instacart_batch_load_v2 и raw.load_log.'
+
+  # --- DqTestFailed: fire (failures>0) → resolve (ряд исчез/0) ---------------
+  - interval: 15s
+    input_series:
+      - series: 'instacart_dq_failures_latest_failures{dag_id="instacart_marts_transform_v2",layer="mart",test_name="assert_x",model_name="fct_orders_enriched",status="fail",batch_num="6"}'
+        values: '5+0x12 0+0x8'   # 5 до 3m, затем 0 (провал устранён)
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DqTestFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              category: dq
+              dag_id: instacart_marts_transform_v2
+              layer: mart
+              test_name: assert_x
+              model_name: fct_orders_enriched
+              status: fail
+              batch_num: "6"
+            exp_annotations:
+              summary: 'DQ-тест assert_x: 5 проваленных строк'
+              description: 'Слой mart, DAG instacart_marts_transform_v2, модель fct_orders_enriched, батч 6: status=fail, failures=5. См. control.dq_test_results / v_dq_latest_failures.'
+      - eval_time: 4m
+        alertname: DqTestFailed
+        exp_alerts: []
+
+  # --- DqTestError: fire (tests_error>0) -------------------------------------
+  - interval: 15s
+    input_series:
+      - series: 'instacart_dq_latest_tests_error{dag_id="instacart_transform_v2",layer="staging",batch_num="0"}'
+        values: '2+0x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DqTestError
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: dq
+              dag_id: instacart_transform_v2
+              layer: staging
+              batch_num: "0"
+            exp_annotations:
+              summary: 'DQ: 2 тест(ов) со статусом error в слое staging'
+              description: 'DAG instacart_transform_v2, слой staging, батч 0: тесты не выполнились (error). См. control.dq_test_results.'
+
+  # --- DwhPostgresDown: fire (pg_up=0) → resolve (pg_up=1) -------------------
+  - interval: 15s
+    input_series:
+      - series: 'pg_up{job="postgres"}'
+        values: '0+0x12 1+0x8'   # 0 до 3m, затем 1
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DwhPostgresDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              category: availability
+              service: dwh-postgres
+              job: postgres
+            exp_annotations:
+              summary: 'DWH PostgreSQL недоступен'
+              description: 'pg_up=0 (postgres-exporter не может подключиться к dwh-postgres) или up{job="postgres"}=0 (exporter недоступен). Проверь контейнеры dwh-postgres и instacart-postgres-exporter.'
+      - eval_time: 4m
+        alertname: DwhPostgresDown
+        exp_alerts: []
+
+  # --- MinioDown: fire (up=0) ------------------------------------------------
+  - interval: 15s
+    input_series:
+      - series: 'up{job="minio-cluster"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MinioDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              category: availability
+              service: s3minio
+              job: minio-cluster
+            exp_annotations:
+              summary: 'MinIO (s3minio) недоступен'
+              description: 'Scrape job minio-cluster не отвечает (up=0) более 1 мин. Проверь контейнер s3minio и endpoint /minio/v2/metrics/cluster.'
+
+  # --- MinioDegraded: fire (health_status=0) ---------------------------------
+  - interval: 15s
+    input_series:
+      - series: 'minio_cluster_health_status{job="minio-cluster"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MinioDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: availability
+              service: s3minio
+              job: minio-cluster
+            exp_annotations:
+              summary: 'MinIO (s3minio) деградировал'
+              description: 'minio_cluster_health_status=0 (DEGRADED) более 2 мин: кластер доступен, но не здоров (ноды/диски offline). Проверь s3minio.'
+
+  # --- AirflowSchedulerDown: fire (heartbeat заморожен) ----------------------
+  - interval: 15s
+    input_series:
+      - series: 'airflow_scheduler_heartbeat{job="airflow-statsd"}'
+        values: '100+0x40'   # счётчик не растёт → rate[5m]=0
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AirflowSchedulerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              category: availability
+              service: airflow-scheduler
+              job: airflow-statsd
+            exp_annotations:
+              summary: 'Airflow scheduler: heartbeat остановлен'
+              description: 'rate(airflow_scheduler_heartbeat[5m])=0 более 2 мин — scheduler не шлёт heartbeat. Проверь контейнер airflow-scheduler и statsd-exporter (приёмник метрик).'
+
+  # --- AirflowSchedulerDown: NO fire (heartbeat растёт) ----------------------
+  - interval: 15s
+    input_series:
+      - series: 'airflow_scheduler_heartbeat{job="airflow-statsd"}'
+        values: '0+1x40'   # +1 каждые 15 с → rate[5m]≈0.067 > 0
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AirflowSchedulerDown
+        exp_alerts: []

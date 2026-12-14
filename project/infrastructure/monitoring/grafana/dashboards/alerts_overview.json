@@ -1,0 +1,243 @@
+{
+  "uid": "instacart-alerts",
+  "title": "Instacart DWH — Alerts",
+  "description": "Алертинг TODO 3.3: firing/pending алерты Prometheus (метрика ALERTS). Категории: pipeline (падение DAG/загрузок), dq (провал DQ-тестов), availability (недоступность dwh-postgres/s3minio/airflow-scheduler). Маршрутизация — Alertmanager (http://localhost:9093).",
+  "tags": ["instacart", "monitoring", "alerts", "dq"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-24h", "to": "now"},
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "templating": {"list": []},
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "links": [
+    {"title": "Pipeline Observability", "type": "link", "icon": "dashboard", "url": "/d/instacart-dwh-pipeline", "targetBlank": false, "tooltip": "Дашборд пайплайна и DQ"},
+    {"title": "Infrastructure Health", "type": "link", "icon": "dashboard", "url": "/d/instacart-infra-health", "targetBlank": false, "tooltip": "Дашборд состояния инфраструктуры"}
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Сводка алертов (ALERTS)",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0},
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Firing всего",
+      "description": "Активные (firing) алерты всех категорий. 0 = инцидентов нет.",
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 1},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)", "instant": true, "range": false, "format": "time_series"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "orientation": "auto", "textMode": "auto", "colorMode": "background", "graphMode": "none", "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Critical",
+      "description": "Firing алерты severity=critical (падение DAG/загрузки, провал DQ, недоступность сервисов).",
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 1},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "count(ALERTS{alertstate=\"firing\",severity=\"critical\"}) or vector(0)", "instant": true, "range": false, "format": "time_series"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "orientation": "auto", "textMode": "auto", "colorMode": "background", "graphMode": "none", "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Warning",
+      "description": "Firing алерты severity=warning (error DQ-тестов, деградация MinIO).",
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 1},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "count(ALERTS{alertstate=\"firing\",severity=\"warning\"}) or vector(0)", "instant": true, "range": false, "format": "time_series"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "orientation": "auto", "textMode": "auto", "colorMode": "background", "graphMode": "none", "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Pending",
+      "description": "Алерты в состоянии pending (условие выполнено, но ещё не истёк for). Информация, не инцидент.",
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 1},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "count(ALERTS{alertstate=\"pending\"}) or vector(0)", "instant": true, "range": false, "format": "time_series"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "orientation": "auto", "textMode": "auto", "colorMode": "background", "graphMode": "none", "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Активные алерты",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 5},
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Firing (активные инциденты)",
+      "description": "ALERTS{alertstate=\"firing\"}: сработавшие правила. Пустая таблица = инцидентов нет. Технические колонки (__name__/instance/job/server) исключены до отображения.",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 6},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "ALERTS{alertstate=\"firing\"}", "instant": true, "range": false, "format": "table"}
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true, "__name__": true, "instance": true, "job": true, "server": true, "alertstate": true, "Value": true, "run_id": true, "operation": true, "model_name": true, "status": true},
+            "indexByName": {"alertname": 0, "severity": 1, "category": 2, "service": 3, "dag_id": 4, "layer": 5, "test_name": 6, "batch_num": 7},
+            "renameByName": {"alertname": "Алерт", "severity": "Severity", "category": "Категория", "service": "Сервис", "dag_id": "DAG", "layer": "Слой", "test_name": "Тест", "batch_num": "Батч"}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"unit": "short", "custom": {"align": "auto", "cellOptions": {"type": "auto"}, "inspect": false}},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Severity"},
+            "properties": [
+              {"id": "mappings", "value": [{"type": "value", "options": {"critical": {"color": "red", "index": 0}, "warning": {"color": "orange", "index": 1}}}]},
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}}
+            ]
+          }
+        ]
+      },
+      "options": {"showHeader": true, "cellHeight": "sm", "footer": {"show": false, "reducer": ["sum"], "countRows": false, "fields": ""}}
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Pending (ожидают подтверждения for)",
+      "description": "ALERTS{alertstate=\"pending\"}: условие сработало, но ещё не истёк for. Скоро станут firing, если не разрешатся.",
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 14},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "ALERTS{alertstate=\"pending\"}", "instant": true, "range": false, "format": "table"}
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true, "__name__": true, "instance": true, "job": true, "server": true, "alertstate": true, "Value": true, "run_id": true, "operation": true, "model_name": true, "status": true},
+            "indexByName": {"alertname": 0, "severity": 1, "category": 2, "service": 3, "dag_id": 4, "layer": 5, "test_name": 6, "batch_num": 7},
+            "renameByName": {"alertname": "Алерт", "severity": "Severity", "category": "Категория", "service": "Сервис", "dag_id": "DAG", "layer": "Слой", "test_name": "Тест", "batch_num": "Батч"}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"unit": "short", "custom": {"align": "auto", "cellOptions": {"type": "auto"}, "inspect": false}},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Severity"},
+            "properties": [
+              {"id": "mappings", "value": [{"type": "value", "options": {"critical": {"color": "red", "index": 0}, "warning": {"color": "orange", "index": 1}}}]},
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}}
+            ]
+          }
+        ]
+      },
+      "options": {"showHeader": true, "cellHeight": "sm", "footer": {"show": false, "reducer": ["sum"], "countRows": false, "fields": ""}}
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "Динамика",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 20},
+      "panels": []
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Firing-алерты по severity (история)",
+      "description": "sum by (severity) (ALERTS{alertstate=\"firing\"}) — число активных алертов во времени. Всплеск = инцидент; спад до 0 = разрешение.",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 21},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum by (severity) (ALERTS{alertstate=\"firing\"})", "range": true, "instant": false, "format": "time_series", "legendFormat": "{{severity}}"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineInterpolation": "linear", "lineWidth": 1, "fillOpacity": 10, "showPoints": "never", "spanNulls": false, "axisPlacement": "auto", "scaleDistribution": {"type": "linear"}, "thresholdsStyle": {"mode": "off"}},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": []}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    }
+  ]
+}
