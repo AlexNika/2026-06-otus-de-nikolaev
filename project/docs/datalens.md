@@ -1,8 +1,9 @@
-# DataLens: подключение к DWH и датасеты (TODO 4.1–4.3)
+# DataLens: подключение к DWH, датасеты и дашборды (TODO 4.1–4.5)
 
 BI-слой проекта: open-source DataLens поверх витрин `mart.*` DWH Instacart.
-Дашборды — отдельный этап (TODO 4.4); здесь зафиксированы стек, подключение,
-структура датасетов и способ их воспроизведения.
+Подключение и 9 датасетов — §2–4; многовкладочный дашборд «Instacart DWH —
+Аналитика» (4 вкладки по бизнес-сценариям) — §8; артефакты BI для
+репозитория (экспорт workbook, скриншоты) — §9.
 
 ## 1. Стек и выбор версии
 
@@ -201,4 +202,97 @@ DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens.py
    `INSTACART_DATALENS_RO_PASSWORD` берутся из env).
 6. UI `http://192.168.10.109:8088`: вход admin, Check connection, Preview
    каждого датасета и по одному чарту на joined-датасет (Товары/История/Профиль).
-7. `combine-*` не трогать; prune запрещён (AGENTS.md).
+7. Дашборд и чарты (TODO 4.4): `python3 bi/provision_datalens_dashboards.py`
+   (21 чарт + дашборд «Instacart DWH — Аналитика», идемпотентно по именам;
+   `--recreate` пересоздаёт после правки спецификации). Проверить рендер
+   4 вкладок и работу селекторов (Департамент / Сегмент / Тип дня / Период).
+8. Экспорт workbook (TODO 4.5): `python3 bi/export_datalens_workbook.py`
+   (артефакт `bi/exports/instacart-dwh-workbook.json`; пароль подключения
+   в экспортированном JSON замаскирован backend'ом — `******`).
+9. `combine-*` не трогать; prune запрещён (AGENTS.md).
+
+## 8. Дашборд «Instacart DWH — Аналитика» (TODO 4.4)
+
+Один многовкладочный дашборд в workbook «Instacart DWH», 4 вкладки по
+бизнес-сценариям (соответствуют префиксам датасетов 1.–4.). Создаётся
+скриптом `bi/provision_datalens_dashboards.py` (21 чарт + дашборд).
+
+| Вкладка | Чарты | Селекторы |
+|---------|-------|-----------|
+| 1. Executive Overview | 5 KPI-карточек (заказы 3 346 083, клиенты 206 209, позиции 33 819 106, средняя корзина 10,11, reorder rate 0,59); линия «заказы + корзина» (2 оси); heatmap «день недели × час» (pivot table с градиентом) | Период (date-range по `order_date`), Тип дня (`is_weekend`) |
+| 2. Ассортимент и категории | бары: заказы и reorder rate по департаментам, топ-20 полок, топ-20 товаров, топ-20 по reorder rate (≥1000 заказов); scatter «позиция в корзине vs reorder rate» (топ-1000 товаров); таблица топ-20 «первой необходимости» (≥1000 заказов) | Департамент (`department_name`, multi) |
+| 3. Клиенты и удержание | donut по сегментам; таблица профиля сегментов; линия «размер корзины по номеру заказа» (avg); когортная матрица retention (pivot с градиентом) + сноска про синтетические даты | Сегмент клиента (`user_segment`, multi) |
+| 4. Market Basket Analysis | таблицы топ-100 пар по частоте и топ-50 по lift (support ≥ 0.001); бары совместных покупок по департаментам | Департамент товара A (`department_name_a`, multi) |
+
+Моделирование чартов:
+
+- **KPI и средние**: формульные меры `SUM([total_items])/SUM([orders_count])`
+  и `SUM([total_reordered_items])/SUM([total_items])` (calc_mode=formula) —
+  взвешенные значения, а не среднее средних по дням; «Активные клиенты» —
+  `COUNT(user_id)` по датасету профиля.
+- **Меры-копии**: локальные quickFormula-копии полей датасета (новый guid +
+  `updates add_field` + `datasetsPartialFields`) с агрегациями sum/avg/max/count —
+  как это делает мастер UI. `max` по пре-агрегированным rates корректен:
+  зерно витрин уникально (1 строка на департамент/товар/когорта×месяц).
+- **Селекторы** — `group_control` на полях датасетов; применяются ко всем
+  чартам вкладки, в датасете которых есть одноимённое поле (guid полей =
+  имена колонок во всех датасетах, aliases не нужны). Кросс-датасетная
+  фильтрация проверена: один селектор «Департамент» фильтрует датасеты
+  департаментов, полок и товаров (`WHERE department_name IN (...)` в SQL).
+- **Heatmap и retention** — pivot table с градиентом (`colorsConfig`:
+  colorMode=gradient, gradientPalette=blue); «тепловая карта» в терминах
+  TODO реализована именно так (визуализация `heatmap` в DataLens — гео).
+- **Сетка дашборда — 36 колонок** (defaults gravity-ui/dashkit: cols=36,
+  rowHeight≈18 px), не 12; layout в спецификации задан в этих единицах.
+
+Верификация 15.12.2026 (Rigel, полные данные): рендер всех 4 вкладок без
+ошибок; KPI и фильтрованные значения сверены с SQL напрямую (например,
+выходные заказы 816 695; январь-2025 × выходные = 5 907); фильтры селекторов
+пушатся в SQL; donut раскрашен по сегментам (52.6/31.7/11.5/4.2%).
+
+## 9. Артефакты BI для репозитория (TODO 4.5)
+
+- **Экспорт workbook**: `bi/exports/instacart-dwh-workbook.json` (~290 KB) —
+  полный экспорт workbook «Instacart DWH» (connection + 9 датасетов +
+  21 чарт + дашборд) через meta-manager RPC `startWorkbookExport` →
+  `getWorkbookExportStatus` → `getWorkbookExportResult` (тот же формат,
+  что кнопка Export в UI; `EXPORT_WORKBOOK_ENABLED=true`). Пароль
+  подключения замаскирован backend'ом (`******`); скрипт дополнительно
+  делает fail-fast при обнаружении секретов в экспорте. ID сущностей в
+  экспорте — локального стенда; воспроизведение на другом стенде —
+  скриптами provisioning по именам (§4, §8), не импортом экспорта.
+- **Скриншоты вкладок** (1760 px, полные данные): `docs/images/`
+  - `datalens_tab1_executive_overview.png`
+  - `datalens_tab2_assortment.png`
+  - `datalens_tab3_customers_retention.png`
+  - `datalens_tab4_market_basket.png`
+- Регенерация: `python3 bi/export_datalens_workbook.py` (экспорт);
+  скриншоты снимаются в браузере с viewport 1760×(1180–2160) — высокий
+  viewport вместо fullPage (склейка fullPage в IAB ломается на длинных
+  дашбордах).
+
+## 10. Особенности и ограничения v2.9.0 (дашборды)
+
+1. **Таймаут charts-engine 9.5 с** (`Promise timed out after 9500 ms`,
+   workerpool UI): графики по ~50k строк (топ товаров, scatter по всем
+   товарам) детерминированно падают с HTTP 500, хотя SQL-запрос успешен.
+   Лечение — пуш фильтра в БД: `popularity_rank <= 20/1000`,
+   `rank_by_cooccurrence <= 100`. Семантика: топы отбираются глобально,
+   при фильтре по департаменту показывают пересечение (задокументировано
+   сноской на вкладке 2). Таблицы 50k–600k строк обрабатываются штатно.
+2. **`defaults` селектора обязан содержать ключ поля** (`{fieldId: ""}`):
+   GroupControl берёт имя параметра из `Object.keys(defaults)[0]`; пустой
+   `{}` ломает применение селектора к чартам (проверено на стенде:
+   значение выбирается, state меняется, но чарты не перезапрашиваются).
+3. **Donut/pie**: измерение-раскраска кладётся в placeholder `colors`
+   визуализации (top-level `colors` пустой), `highchartsId='pie'` и
+   `settings.axisModeMap` (`discrete` для colors, `continuous` для measures)
+   обязательны — иначе все срезы одного цвета.
+4. **Обновление чарта** через `PUT/POST /api/charts/v1/charts/{id}` требует
+   `mode: "publish"`: `mode: "save"` сохраняет черновик, дашборд продолжает
+   рендерить опубликованную ревизию (баннер «draft version» в мастере).
+5. **RPC создания**: чарты — `POST /api/charts/v1/charts` (charts-engine;
+   gateway-действие `mix/__createWizardChart__` в v2.9.0 помечено WIP и не
+   зарегистрировано); дашборд — `gateway/root/mix/createDashboardV1`;
+   удаление — `mix/deleteWizardChart` / `mix/deleteDashboard` (приватное
+   `us/_deleteUSEntry` в gateway не зарегистрировано).
