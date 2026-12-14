@@ -33,13 +33,17 @@ dbt test --select tag:mart
 
 ### Свежесть источников (DQ-гейт)
 
-У `raw.orders` и `raw.order_products` в `models/staging/sources.yml` заданы `loaded_at_field: _load_dt` (проставляется `DEFAULT CURRENT_TIMESTAMP` при COPY из Airflow) и пороги: `warn_after` — 24 ч, `error_after` — 48 ч. Справочники статичны (грузятся один раз) — freshness для них намеренно не задан, dbt их пропускает.
+У `raw.orders` и `raw.order_products` в `models/staging/sources.yml` заданы `loaded_at_field: _load_dt` (выставляется явно в `instacart_batch_load_v2`, naive UTC через `_utcnow()`; `DEFAULT CURRENT_TIMESTAMP` в DDL — только fallback) и пороги: `warn_after` — 24 ч, `error_after` — 48 ч. Справочники статичны (грузятся один раз) — freshness для них намеренно не задан, dbt их пропускает.
 
 ```bash
-dbt source freshness --select source:raw   # артефакт результата: target/sources.json
+dbt source freshness --select source:raw --vars '{"batch_num": 5}'   # свежесть батча 5
+dbt source freshness --select source:raw                            # batch_num=-1 → весь слой
+# артефакт результата: target/sources.json
 ```
 
-В пайплайне свежесть проверяет задача `check_source_freshness` DAG `instacart_transform_v2` **до** `dbt run` staging: `error` (exit 1) блокирует трансформацию и фиксирует `FAILED` в `control.dbt_runs`, `warn` (exit 0) — не блокирует. Селектор переопределяется env-переменной `DBT_FRESHNESS_SELECTOR`. Повторный прогон трансформации после простоя >48 ч требует идемпотентной перезагрузки батча через `instacart_batch_load_v2` (или осознанной правки порогов в `sources.yml`).
+Свежесть проверяется **побатчево**: `freshness.filter` ограничивает `max(_load_dt)` срезом `_batch_num = var('batch_num')` (скан по существующим индексам `idx_raw_*_batch`, ~0.2 с вместо полного скана 33.8M строк) — свежезагруженный батч не маскирует протухший. При `batch_num = -1` (ручной прогон без `--vars`) — fallback на весь слой.
+
+В пайплайне свежесть проверяет задача `check_source_freshness` DAG `instacart_transform_v2` **до** `dbt run` staging: `error` (exit 1) блокирует трансформацию и фиксирует `FAILED` в `control.dbt_runs`, `warn` (exit 0) — не блокирует. Селектор переопределяется env-переменной `DBT_FRESHNESS_SELECTOR` (пустое значение нормализуется к дефолту `source:raw` — гейт нельзя молча отключить). Повторный прогон трансформации после простоя >48 ч требует идемпотентной перезагрузки батча через `instacart_batch_load_v2` (или осознанной правки порогов в `sources.yml`).
 
 ---
 

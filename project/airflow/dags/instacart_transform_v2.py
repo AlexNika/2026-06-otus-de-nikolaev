@@ -27,6 +27,8 @@ DAG: instacart_transform_v2
     4. DQ-гейт свежести raw-слоя:
         dbt source freshness --select source:raw --vars '{"batch_num": N}'
        Пороги по _load_dt (warn 24 ч / error 48 ч) — в models/staging/sources.yml.
+       Свежесть побатчевая (freshness.filter по _batch_num = N): свежий батч
+       не маскирует протухший; batch_num = -1 — fallback на весь слой.
        error (exit 1) блокирует staging-трансформацию; warn (exit 0) — не блокирует.
        Справочники статичны, freshness для них не задан и не проверяется.
     5. Запускает:
@@ -90,7 +92,9 @@ DBT_TEST_SELECTOR = os.getenv('DBT_TEST_SELECTOR', 'staging source:*')
 # Какие источники проверяем на свежесть (dbt source freshness).
 # source:raw охватывает orders и order_products; справочники без freshness
 # в sources.yml пропускаются самим dbt.
-DBT_FRESHNESS_SELECTOR = os.getenv('DBT_FRESHNESS_SELECTOR', 'source:raw')
+# .env.example оставляет значение пустым: os.getenv вернёт '' (не дефолт),
+# поэтому пустая строка нормализуется к дефолту — DQ-гейт нельзя молча отключить.
+DBT_FRESHNESS_SELECTOR = os.getenv('DBT_FRESHNESS_SELECTOR', '').strip() or 'source:raw'
 
 
 default_args = make_default_args()
@@ -171,13 +175,19 @@ def check_source_freshness(contract: dict) -> dict:
     """
     DQ-гейт свежести raw-слоя перед staging-трансформацией.
 
-    dbt source freshness по _load_dt (пороги warn 24 ч / error 48 ч
+    dbt source freshness по _load_dt именно обрабатываемого батча
+    (freshness.filter по _batch_num = batch_num; пороги warn 24 ч / error 48 ч
     в models/staging/sources.yml). error → exit 1 → задача падает,
     staging не запускается, аудит фиксирует FAILED и роняет DagRun.
     warn → exit 0 → трансформация продолжается.
     """
     batch_num = as_int(contract['batch_num'], 'contract.batch_num')
-    return run_dbt('source freshness', DBT_FRESHNESS_SELECTOR, {'batch_num': batch_num})
+    return run_dbt(
+        'source freshness',
+        DBT_FRESHNESS_SELECTOR,
+        {'batch_num': batch_num},
+        require_selector=True,
+    )
 
 
 @task
