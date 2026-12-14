@@ -137,6 +137,8 @@ services:
     command:
       - --housekeeping_interval=15s
       - --docker_only=true
+      # Не тащить container_label_* в серии: кардинальность ниже, лейблы не используются.
+      - --store_container_labels=false
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro

@@ -24,17 +24,21 @@ mappings:
     labels:
       dag_id: "$1"
   # Длительность задач: airflow.dag.<dag_id>.<task_id>.<duration|queued_duration|scheduled_duration>
-  - match: "airflow.dag.*.*.duration"
+  # regex вместо glob: два * подряд в glob дают backtracking warnings в логах.
+  - match: "airflow\\.dag\\.(.*)\\.(.*)\\.duration"
+    match_type: regex
     name: airflow_task_duration_seconds
     labels:
       dag_id: "$1"
       task_id: "$2"
-  - match: "airflow.dag.*.*.queued_duration"
+  - match: "airflow\\.dag\\.(.*)\\.(.*)\\.queued_duration"
+    match_type: regex
     name: airflow_task_queued_duration_seconds
     labels:
       dag_id: "$1"
       task_id: "$2"
-  - match: "airflow.dag.*.*.scheduled_duration"
+  - match: "airflow\\.dag\\.(.*)\\.(.*)\\.scheduled_duration"
+    match_type: regex
     name: airflow_task_scheduled_duration_seconds
     labels:
       dag_id: "$1"

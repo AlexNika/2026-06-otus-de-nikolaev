@@ -665,14 +665,14 @@
       "id": 13,
       "type": "timeseries",
       "title": "Время с последнего прогона (staleness)",
-      "description": "instacart_dbt_last_run_age_seconds по DAG. Рост без сброса = пайплайн не запускался.",
+      "description": "min by (dag_id): агрегация склеивает серии при смене run_id/batch_num — одна пила «рост → сброс» на DAG, без дублей в легенде. Рост без сброса = пайплайн не запускался.",
       "gridPos": { "h": 7, "w": 8, "x": 16, "y": 14 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "instacart_dbt_last_run_age_seconds",
+          "expr": "min by (dag_id) (instacart_dbt_last_run_age_seconds)",
           "instant": false,
           "range": true,
           "format": "time_series",
@@ -916,14 +916,15 @@
     {
       "id": 18,
       "type": "stat",
-      "title": "Провалено (fail)",
+      "title": "Провалы / ошибки (fail+error)",
+      "description": "fail + error последних прогонов: runtime-ошибка теста (status=error) не должна оставаться незамеченной при зелёном fail=0.",
       "gridPos": { "h": 4, "w": 4, "x": 12, "y": 30 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum(instacart_dq_latest_tests_failed) or vector(0)",
+          "expr": "(sum(instacart_dq_latest_tests_failed) or vector(0)) + (sum(instacart_dq_latest_tests_error) or vector(0))",
           "instant": true,
           "range": false,
           "format": "time_series"
@@ -997,14 +998,14 @@
       "id": 20,
       "type": "timeseries",
       "title": "Динамика pass rate",
-      "description": "Pass rate последнего прогона каждого DAG × слой во времени (ступенька = новый прогон).",
+      "description": "avg by (dag_id, layer): агрегация склеивает серии при смене run_id/batch_num — ступенька = новый прогон, без обрывов линий и дублей в легенде.",
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 30 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "instacart_dq_latest_pass_rate",
+          "expr": "avg by (dag_id, layer) (instacart_dq_latest_pass_rate)",
           "instant": false,
           "range": true,
           "format": "time_series",
@@ -1205,8 +1206,8 @@
     {
       "id": 25,
       "type": "bargauge",
-      "title": "Строк по слоям (оценка n_live_tup)",
-      "description": "Оценка после ANALYZE; staging-view не учитываются. Точные COUNT(*) по 33.8M не выполняются намеренно.",
+      "title": "Строк по слоям (оценка n_live_tup / reltuples)",
+      "description": "n_live_tup если >0, иначе pg_class.reltuples (переживает нечистый останов PG15+); включены materialized views. staging-view не учитываются. Точные COUNT(*) по 33.8M не выполняются намеренно.",
       "gridPos": { "h": 5, "w": 6, "x": 12, "y": 46 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -1283,6 +1284,7 @@
       "id": 27,
       "type": "table",
       "title": "Топ-15 таблиц по размеру",
+      "description": "Таблицы и materialized views всех слоёв; строки — оценка n_live_tup / reltuples.",
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 51 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
@@ -1355,6 +1357,143 @@
               { "id": "unit", "value": "bytes" },
               { "id": "decimals", "value": 2 },
               { "id": "custom.cellOptions", "value": { "type": "gauge", "mode": "gradient" } }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": { "show": false, "reducer": ["sum"], "countRows": false, "fields": "" }
+      }
+    },
+    {
+      "id": 28,
+      "type": "row",
+      "title": "История DQ-прогонов — control.v_dq_summary",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 59 },
+      "panels": []
+    },
+    {
+      "id": 29,
+      "type": "table",
+      "title": "История pass rate (последние 50 прогонов × слой)",
+      "description": "instacart_dq_history: DISTINCT ON по ключу лейблов после coalesce(batch_num) — защита от дублей NULL/-1. Пустая таблица = DQ-истории ещё нет.",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 60 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "instacart_dq_history_pass_rate",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "instacart_dq_history_tests_total",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "instacart_dq_history_tests_failed",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "instacart_dq_history_checked_ts * 1000",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "server": true
+            },
+            "indexByName": {},
+            "renameByName": {}
+          }
+        },
+        { "id": "merge", "options": {} },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true },
+            "indexByName": {
+              "dag_id": 0,
+              "layer": 1,
+              "batch_num": 2,
+              "run_id": 3,
+              "Value #A": 4,
+              "Value #B": 5,
+              "Value #C": 6,
+              "Value #D": 7
+            },
+            "renameByName": {
+              "dag_id": "DAG",
+              "layer": "Слой",
+              "batch_num": "Батч",
+              "run_id": "Run ID",
+              "Value #A": "Pass rate",
+              "Value #B": "Тестов",
+              "Value #C": "Fail",
+              "Value #D": "Проверено"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": { "fields": {}, "sort": [{ "field": "Проверено", "desc": true }] }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "align": "auto", "cellOptions": { "type": "auto" }, "inspect": false }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Pass rate" },
+            "properties": [
+              { "id": "unit", "value": "percentunit" },
+              { "id": "decimals", "value": 2 }
+            ]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Проверено" },
+            "properties": [{ "id": "unit", "value": "dateTimeAsIso" }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Fail" },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    { "color": "green", "value": null },
+                    { "color": "red", "value": 1 }
+                  ]
+                }
+              },
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } }
             ]
           }
         ]

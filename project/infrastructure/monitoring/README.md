@@ -45,7 +45,7 @@ Custom queries (`monitoring/postgres-exporter/queries.yaml`, флаг
 |---|---|---|
 | `db_size_size_bytes{datname}` | `pg_database_size` | размер БД |
 | `schema_size_size_bytes{schema}` | `pg_class`/`pg_namespace` | размеры схем raw/staging/dds/mart/control |
-| `table_stats_{rows_estimate,size_bytes}{schema,table_name}` | `pg_stat_user_tables` | объёмы слоёв (оценки `n_live_tup`, без COUNT(*) по 33.8M) |
+| `table_stats_{rows_estimate,size_bytes}{schema,table_name}` | `pg_class` LEFT JOIN `pg_stat_user_tables` | объёмы слоёв включая MV: `n_live_tup` если >0, иначе `pg_class.reltuples` (без COUNT(*) по 33.8M) |
 | `load_last_{success,duration_seconds,orders_loaded,order_products_loaded,age_seconds}{operation,batch_num,status}` | `raw.load_log`, DISTINCT ON (operation) | последняя загрузка/справочники |
 | `load_batch_last_{duration_seconds,orders_loaded,order_products_loaded,finished_ts}{batch_num,status}` | `raw.load_log`, DISTINCT ON (batch_num) | последняя попытка каждого батча |
 | `batches_loaded_{loaded_count,max_batch_num}` | `raw.load_log` | прогресс по 30 батчам |
@@ -67,7 +67,17 @@ Custom queries (`monitoring/postgres-exporter/queries.yaml`, флаг
 - `load_last_success{operation="load_reference"}` = 0 при `status="skipped"` —
   это нормальный идемпотентный пропуск справочников, не авария.
 - `n_live_tup` обнуляется после нечистого останова PostgreSQL 15+ (статистика в
-  shared memory); лечится `ANALYZE` (dbt post_hook делает его на прогонах).
+  shared memory), поэтому `table_stats` берёт fallback `pg_class.reltuples`
+  (персистится в каталоге и переживает crash); `ANALYZE` (dbt post_hook) уточняет
+  обе оценки. `reltuples = -1` (never analyzed) clamp'ится в 0.
+- **Таймзона**: `raw.load_log.started_at/finished_at` — `TIMESTAMP` naive UTC;
+  все вычисления с ними в queries.yaml идут через `AT TIME ZONE 'UTC'` и не
+  зависят от `TimeZone` БД/сессии. `control.*` — `TIMESTAMPTZ`, конвертация не нужна.
+- **MinIO**: `minio_s3_requests_total{api}` — настоящий counter (rate корректен);
+  `minio_s3_requests_incoming_total` и `waiting_total` — gauge мгновенной очереди,
+  rate() по ним даёт артефакты counter-reset. На дашборде waiting вынесен на
+  правую ось в штуках.
+- **Единицы**: размеры — unit `bytes` (IEC, GiB/MiB) консистентно во всех панелях.
 
 ### Airflow → statsd-exporter
 
@@ -79,6 +89,8 @@ allow-list `scheduler,executor,dagrun,dag,ti,pool,triggerer`
 `airflow_dagrun_duration_seconds`, `airflow_executor`, `airflow_pool_slots`,
 `airflow_scheduler_tasks`; прочее — дефолтным именем (`airflow_scheduler_heartbeat`,
 `airflow_dag_processor_heartbeat`, `airflow_dag_processing_import_errors`).
+Маппинги длительностей задач и пулов — `match_type: regex` (glob с двумя `*`
+подряд давал backtracking warnings в логах).
 Таймеры Airflow 3 приходят в мс, **statsd-exporter сам конвертирует в секунды**
 (`_sum`/`_count` в секундах, делить на 1000 в PromQL не нужно).
 Нюанс: `rate()` счётчика, первый sample которого уже содержит событие, равен 0 —
@@ -89,8 +101,10 @@ allow-list `scheduler,executor,dagrun,dag,ti,pool,triggerer`
 На Rigel (Docker Desktop, containerd snapshotter) нет `overlayfs/layerdb`,
 cAdvisor не может создать контейнеры и отдаёт только root cgroup — панели
 «Контейнеры Docker» пустые. На MS-01 (Ubuntu, overlay2) работают полностью.
-Фильтр панелей `name=~"dwh-postgres|s3minio|instacart-.*"` намеренно исключает
-соседние проекты MS-01 (`combine-*`).
+Фильтр `name=~"/?(dwh-postgres|s3minio|instacart-.*)"` действует **на скрейпе**
+(`metric_relabel_configs: keep` в prometheus.yml) — серии соседних проектов
+MS-01 (`combine-*`) не копятся в TSDB; в Grafana тот же фильтр в панелях.
+`--store_container_labels=false` снижает кардинальность (container_label_* не используются).
 
 ## Дашборды (TODO 3.2)
 
@@ -101,7 +115,11 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
 1. **`dwh_pipeline_observability.json`** (uid `instacart-dwh-pipeline`, home):
    загрузка батчей (прогресс 30, длительности, объёмы, провалы), прогоны dbt
    (последний прогон каждого DAG, staleness, история 50), DQ (pass rate по
-   DAG×слой, счётчики fail/warn, таблица провалов), объёмы БД/схем/таблиц.
+   DAG×слой, счётчики fail+error/warn, таблица провалов, таблица истории
+   pass rate), объёмы БД/схем/таблиц.
+   Range-панели агрегированы (`min by (dag_id)` staleness, `avg by (dag_id, layer)`
+   pass rate): смена `run_id`/`batch_num` в лейблах gauge-метрик не рвёт линии
+   и не дублирует легенду; instant-панели и алерты 3.3 работают с сырыми лейблами.
 2. **`infrastructure_health.json`** (uid `instacart-infra-health`): доступность
    таргетов, PostgreSQL (соединения, cache hit, блокировки, checkpoints,
    deadlocks, temp bytes, буферы), MinIO (здоровье, бакет, запросы, трафик,
@@ -126,6 +144,31 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
 
 ## Деплой на MS-01 после merge
 
-`git pull` → `docker compose --profile monitoring up -d` (пересоздаст
-airflow-контейнеры из-за новых env метрик и s3minio из-за public metrics).
-`scripts/init.sql` не менялся — применять не нужно. Порт 3000/9090 свободны.
+По правилу AGENTS.md все команды compose на MS-01 — строго с
+`-f /opt/instacart-dwh/project/infrastructure/docker-compose.yaml`:
+
+```bash
+cd /opt/instacart-dwh && git pull
+# до up -d: проверить /opt/instacart-dwh/project/.env — при желании выставить
+# GRAFANA_ADMIN_PASSWORD (дефолт admin) и убедиться, что порты 3000/9090
+# не заняты соседними combine-* контейнерами:
+docker ps --format '{{.Names}} {{.Ports}}' | grep -E '3000|9090'
+docker compose -f /opt/instacart-dwh/project/infrastructure/docker-compose.yaml --profile monitoring up -d
+```
+
+Пересоздаст airflow-контейнеры (новые env метрик) и s3minio (public metrics).
+`scripts/init.sql` не менялся — применять не нужно.
+
+## Нотатки для алертинга (TODO 3.3)
+
+- `instacart_dbt_last_run_success == 0` зажигается и на **старой** последней
+  строке FAILED (например, архивный v1-DAG или неудачный прогон прошлых дней
+  на Rigel) — до следующего успешного прогона. Комбинировать со staleness
+  (`age_seconds`) и/или фильтром по активным `*_v2` dag_id.
+- Отсутствующие метрики нарушений: `sum(...) or vector(0)` / `absent()`.
+- `load_last_success{operation="load_reference"}=0` при `skipped` — не авария.
+- Демо-серии `monitoring_demo` от синтетической UDP-инжекции верификации:
+  runtime statsd-exporter очищается рестартом контейнера; история в локальной
+  TSDB удалена через временно включённый `--web.enable-admin-api`
+  (`POST /api/v1/admin/tsdb/delete_series?match[]={dag_id="monitoring_demo"}`
+  + `clean_tombstones`), флаг после этого снят. В коде/дашбордах демо-серий нет.

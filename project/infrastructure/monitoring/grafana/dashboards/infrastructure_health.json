@@ -607,7 +607,7 @@
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "pg_stat_activity_count{datname=\"instacart\"}",
+          "expr": "sum by (state) (pg_stat_activity_count{datname=\"instacart\"})",
           "instant": false,
           "range": true,
           "format": "time_series",
@@ -1320,17 +1320,18 @@
       "id": 27,
       "type": "timeseries",
       "title": "S3 запросы/с",
+      "description": "minio_s3_requests_total — настоящий counter по api (incoming_total — gauge мгновенной очереди, rate() по нему даёт артефакты reset). waiting — gauge, вынесен на правую ось в штуках.",
       "gridPos": { "h": 7, "w": 8, "x": 0, "y": 36 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "rate(minio_s3_requests_incoming_total[5m])",
+          "expr": "sum(rate(minio_s3_requests_total[5m]))",
           "instant": false,
           "range": true,
           "format": "time_series",
-          "legendFormat": "incoming"
+          "legendFormat": "requests"
         },
         {
           "refId": "B",
@@ -1364,7 +1365,17 @@
             "spanNulls": false
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "waiting" },
+            "properties": [
+              { "id": "unit", "value": "short" },
+              { "id": "decimals", "value": 0 },
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "custom.axisLabel", "value": "waiting, шт" }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom", "calcs": [] },
@@ -1919,7 +1930,7 @@
       "id": 43,
       "type": "timeseries",
       "title": "CPU по контейнерам (ядра)",
-      "description": "Фильтр по контейнерам проекта; соседние проекты MS-01 (combine-*) намеренно исключены. Внимание: на Docker Desktop (Rigel, containerd snapshotter) cAdvisor отдаёт только root cgroup — панели заполняются на MS-01 (Ubuntu, overlay2).",
+      "description": "Фильтр по контейнерам проекта действует и на скрейпе (metric_relabel_configs keep в prometheus.yml) — серии соседних проектов MS-01 (combine-*) не копятся в TSDB. Внимание: на Docker Desktop (Rigel, containerd snapshotter) cAdvisor отдаёт только root cgroup — панели заполняются на MS-01 (Ubuntu, overlay2).",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 62 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [

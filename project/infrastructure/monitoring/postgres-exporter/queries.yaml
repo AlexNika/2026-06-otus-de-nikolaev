@@ -1,10 +1,13 @@
 # Custom SQL queries postgres-exporter (TODO 3.1): метрики пайплайна и DQ.
 # Контракты источников: scripts/init.sql (raw.load_log, control.dbt_runs,
 # control.dq_test_results + view control.v_dq_summary / v_dq_latest_failures).
-# Префикс imён instacart_*; имена метрик = ключ запроса + имя колонки-значения.
+# Префикс имён instacart_*; имена метрик = ключ запроса + имя колонки-значения.
 # ВАЖНО для алертинга (TODO 3.3): запросы с GROUP BY / WHERE по нарушениям
 # не возвращают строк, когда нарушений нет, — метрика отсутствует (absent()).
-# Объёмы слоёв — оценки n_live_tup из pg_stat_user_tables (без COUNT(*) по 33.8M).
+# Объёмы слоёв — оценки n_live_tup / reltuples (без COUNT(*) по 33.8M).
+# Таймзона: raw.load_log.started_at/finished_at — TIMESTAMP naive UTC, поэтому
+# все вычисления с ними идут через AT TIME ZONE 'UTC' (независимо от TimeZone БД).
+# control.dbt_runs / dq_test_results — TIMESTAMPTZ, конвертация не нужна.
 
 # --- Размеры БД / схем / таблиц -------------------------------------------
 
@@ -39,25 +42,29 @@ instacart_schema_size:
 
 instacart_table_stats:
   query: >
-    SELECT schemaname AS schema,
-           relname AS table_name,
-           n_live_tup AS rows_estimate,
-           pg_total_relation_size(relid) AS size_bytes
-    FROM pg_stat_user_tables
-    WHERE schemaname IN ('raw', 'staging', 'dds', 'mart', 'control')
+    SELECT n.nspname AS schema,
+           c.relname AS table_name,
+           CASE WHEN coalesce(s.n_live_tup, 0) > 0 THEN s.n_live_tup
+                ELSE greatest(c.reltuples::bigint, 0) END AS rows_estimate,
+           pg_total_relation_size(c.oid) AS size_bytes
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
+    WHERE c.relkind IN ('r', 'm', 'p')
+      AND n.nspname IN ('raw', 'staging', 'dds', 'mart', 'control')
   metrics:
     - schema:
         usage: "LABEL"
         description: "Схема DWH"
     - table_name:
         usage: "LABEL"
-        description: "Таблица (staging-view отсутствуют в pg_stat_user_tables)"
+        description: "Таблица или MV (staging-view не имеют хранения и не учитываются)"
     - rows_estimate:
         usage: "GAUGE"
-        description: "Оценка живых строк (n_live_tup, после ANALYZE)"
+        description: "Оценка строк: n_live_tup если >0, иначе pg_class.reltuples (переживает crash PG15+)"
     - size_bytes:
         usage: "GAUGE"
-        description: "Полный размер таблицы с индексами, байт"
+        description: "Полный размер таблицы/MV с индексами, байт"
 
 # --- Загрузка батчей: raw.load_log -----------------------------------------
 
@@ -72,7 +79,7 @@ instacart_load_last:
         coalesce(duration_seconds, 0) AS duration_seconds,
         coalesce(orders_loaded, 0) AS orders_loaded,
         coalesce(order_products_loaded, 0) AS order_products_loaded,
-        extract(epoch FROM (now() - coalesce(finished_at, started_at))) AS age_seconds
+        extract(epoch FROM (now() - coalesce(finished_at, started_at) AT TIME ZONE 'UTC')) AS age_seconds
     FROM raw.load_log
     ORDER BY operation, id DESC
   metrics:
@@ -111,7 +118,7 @@ instacart_load_batch_last:
            coalesce(duration_seconds, 0) AS duration_seconds,
            coalesce(orders_loaded, 0) AS orders_loaded,
            coalesce(order_products_loaded, 0) AS order_products_loaded,
-           coalesce(extract(epoch FROM finished_at), 0) AS finished_ts
+           coalesce(extract(epoch FROM finished_at AT TIME ZONE 'UTC'), 0) AS finished_ts
     FROM raw.load_log
     WHERE operation = 'load_batch'
     ORDER BY batch_num, id DESC
@@ -155,7 +162,7 @@ instacart_load_failures_24h:
     SELECT count(*) AS failures
     FROM raw.load_log
     WHERE status = 'failed'
-      AND coalesce(finished_at, started_at) > now() - interval '24 hours'
+      AND coalesce(finished_at, started_at) AT TIME ZONE 'UTC' > now() - interval '24 hours'
   metrics:
     - failures:
         usage: "GAUGE"
@@ -307,9 +314,12 @@ instacart_dq_latest:
         description: "Секунд с последней проверки слоя"
 
 # Провалы последнего прогона каждого DAG (control.v_dq_latest_failures).
+# DISTINCT ON по полному ключу лейблов: в dq_test_results нет UNIQUE-констрейнта,
+# дубль test_name в рамках прогона иначе дал бы HTTP 500 экспортера.
 instacart_dq_failures_latest:
   query: >
-    SELECT dag_id,
+    SELECT DISTINCT ON (dag_id, layer, test_name, coalesce(model_name, ''), status, coalesce(batch_num, -1))
+           dag_id,
            layer,
            test_name,
            coalesce(model_name, '') AS model_name,
@@ -319,6 +329,7 @@ instacart_dq_failures_latest:
            coalesce(execution_time_sec, 0) AS execution_time_sec,
            extract(epoch FROM (now() - checked_at)) AS age_seconds
     FROM control.v_dq_latest_failures
+    ORDER BY dag_id, layer, test_name, coalesce(model_name, ''), status, coalesce(batch_num, -1), checked_at DESC
   metrics:
     - dag_id:
         usage: "LABEL"
@@ -348,19 +359,26 @@ instacart_dq_failures_latest:
         usage: "GAUGE"
         description: "Секунд с проверки"
 
-# История 50 прогонов × слой (таблица pass rate по истории).
+# История 50 прогонов × слой (таблица истории DQ на Dashboard 1).
+# DISTINCT ON по ключу лейблов после coalesce(batch_num): NULL и -1 (дефолт dbt
+# при ручном прогоне) иначе совпали бы в одну пару лейблов → HTTP 500.
 instacart_dq_history:
   query: >
-    SELECT dag_id,
-           layer,
-           coalesce(batch_num, -1) AS batch_num,
-           run_id,
-           tests_total,
-           tests_failed,
-           coalesce(pass_rate, 0) AS pass_rate,
-           extract(epoch FROM last_checked_at) AS checked_ts
-    FROM control.v_dq_summary
-    ORDER BY last_checked_at DESC
+    SELECT dag_id, layer, batch_num, run_id, tests_total, tests_failed, pass_rate, checked_ts
+    FROM (
+        SELECT DISTINCT ON (dag_id, layer, coalesce(batch_num, -1), run_id)
+               dag_id,
+               layer,
+               coalesce(batch_num, -1) AS batch_num,
+               run_id,
+               tests_total,
+               tests_failed,
+               coalesce(pass_rate, 0) AS pass_rate,
+               extract(epoch FROM last_checked_at) AS checked_ts
+        FROM control.v_dq_summary
+        ORDER BY dag_id, layer, coalesce(batch_num, -1), run_id, last_checked_at DESC
+    ) h
+    ORDER BY checked_ts DESC
     LIMIT 50
   metrics:
     - dag_id:
