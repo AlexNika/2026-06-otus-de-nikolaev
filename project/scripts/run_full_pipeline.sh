@@ -35,7 +35,9 @@ airflow_cli() { $COMPOSE exec -T airflow-worker airflow "$@"; }
 # Окно -s у list-runs не используем: оно фильтрует по logical_date, который
 # у manual/triggered прогонов пуст – окно скрыло бы все наши run_id.
 run_state() { # $1=dag_id $2=run_id
-    $COMPOSE exec -T airflow-worker python - "$1" "$2" <<'PY'
+    # || echo cli_error: разовый сбой самого docker compose exec (не только
+    # python внутри контейнера) тоже попадает в retry-механизм, а не роняет цикл
+    $COMPOSE exec -T airflow-worker python - "$1" "$2" <<'PY' || echo cli_error
 import json, subprocess, sys, time
 dag_id, run_id = sys.argv[1:3]
 for attempt in range(3):

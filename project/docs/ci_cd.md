@@ -112,5 +112,5 @@ gh api repos/AlexNika/2026-06-otus-de-nikolaev/branches/master/protection
 
 CI/CD не деплоит на Algol автоматически: после merge PR выполняется
 `git pull --ff-only` в `/opt/instacart-dwh` и, если менялись
-DDL/.env/compose/образ, применяет соответствующий чеклист
+DDL/.env/compose/образ, применяется соответствующий чеклист
 (`infrastructure/monitoring/README.md`, `docs/datalens.md` §7).
