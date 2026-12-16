@@ -47,7 +47,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -208,7 +208,7 @@ def render_readme(out_dir: Path, summary: dict) -> None:
         '```bash',
         '.venv-profiling/Scripts/python.exe -m data.profile_data            # все 7 отчётов (Windows/Rigel)',
         '.venv-profiling/Scripts/python.exe -m data.profile_data --groups reference',
-        '.venv-profiling/bin/python -m data.profile_data                    # Linux/MS-01 (venv — тем же requirements-profiling.txt)',
+        '.venv-profiling/bin/python -m data.profile_data  # Linux/MS-01 (venv — тем же requirements-profiling.txt)',
         '```',
         '',
         '| Отчёт | Источник | Режим | Всего строк | В профиле | Размер | Сгенерирован (UTC) |',
@@ -317,7 +317,7 @@ def main(argv: list[str] | None = None) -> None:
             'profiled_rows': len(df),
             'size_bytes': size,
             'db': db_label,
-            'generated_at': datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M'),
+            'generated_at': datetime.now(UTC).strftime('%Y-%m-%d %H:%M'),
         }
         generated += 1
         logger.info('%s: %.2f MB', out_path.name, size / 1024 / 1024)

@@ -1,0 +1,8 @@
+# Линтеры CI (TODO 5.1): ruff (Python) + sqlfluff (SQL, templater dbt).
+# dbt-templater требует dbt-core/dbt-postgres — версии из requirements-dbt.txt.
+-r requirements-dbt.txt
+ruff==0.17.7
+# sqlfluff 4.x: в 3.5.0 парсер postgres не разбирал IS DISTINCT FROM
+# в OR-цепочке CASE (dds/dim_users.sql) — ложные PRS/RF01/ST03.
+sqlfluff==4.6.0
+sqlfluff-templater-dbt==4.6.0

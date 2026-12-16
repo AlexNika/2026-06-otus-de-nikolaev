@@ -1,0 +1,4 @@
+# dbt для CI (TODO 5.1/5.2): версии идентичны airflow/Dockerfile (образ worker).
+# Используется jobs sql-lint и dbt-smoke, а также локальной репетицией CI.
+dbt-core==1.12.5
+dbt-postgres==1.11.0

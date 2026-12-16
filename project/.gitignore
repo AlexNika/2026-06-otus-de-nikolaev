@@ -294,6 +294,7 @@ cython_debug/
 /data/raw/*.csv
 /.venv/
 /.venv-profiling/
+/.venv-ci/
 
 # AI agent / local assistant files (do not push to GitHub)
 /.zcode/
