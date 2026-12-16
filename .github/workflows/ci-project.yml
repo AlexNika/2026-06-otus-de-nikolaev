@@ -1,0 +1,191 @@
+# CI проекта Instacart DWH (TODO 5.1/5.2).
+# Триггерится только изменениями project/** — домашние работы hw01..hw08
+# не запускают проверки. Jobs:
+#   python-lint      — ruff: dags, plugins/_shared, data, scripts, bi, unit-тесты;
+#   sql-lint         — sqlfluff (templater dbt): модели + сингулярные тесты,
+#                      two-pass (full-refresh- и инкрементальные ветки);
+#   compose-validate — docker compose config всех профилей на тестовом .env;
+#   unit-tests       — pytest: _shared, data/utils + парсинг всех DAG-ов;
+#   dbt-smoke        — интеграционный smoke на services: postgres:16:
+#                      DDL + мини-фикстура + dbt build ×2 + SCD2 (TODO 5.2).
+name: CI project
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'project/**'
+      - '.github/workflows/ci-project.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'project/**'
+      - '.github/workflows/ci-project.yml'
+
+concurrency:
+  group: ci-project-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: project
+
+jobs:
+  python-lint:
+    name: Python lint (ruff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: project/tests/ci/requirements-ruff.txt
+      - name: Install ruff
+        # Только ruff (лёгкий wheel): dbt/sqlfluff этому job не нужны.
+        run: pip install -r tests/ci/requirements-ruff.txt
+      - name: Ruff check
+        run: ruff check airflow/dags airflow/plugins data scripts bi tests/unit
+
+  sql-lint:
+    name: SQL lint (sqlfluff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # dbt-templater компилирует модели, а dbt compile подключается к БД
+    # (introspection: is_incremental(), adapter-макросы). Нужен живой postgres
+    # со схемами из init.sql и мини-фикстурой raw для dbt run между проходами.
+    # Two-pass (ревью 16.12, P2#2): на пустой БД is_incremental()=false и
+    # инкрементальные ветки моделей (SCD2 dim_users и др.) НЕ попадают в
+    # парсер. Pass 1 линтит full-refresh-ветки, затем dbt run создаёт
+    # отношения на мини-фикстуре, pass 2 линтит инкрементальные ветки.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: instacart
+          POSTGRES_PASSWORD: instacart
+          POSTGRES_DB: instacart
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U instacart -d instacart"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      INSTACART_DATASOURCE_DBNAME: instacart
+      INSTACART_DATASOURCE_USERNAME: instacart
+      INSTACART_DATASOURCE_PASSWORD: instacart
+      PGPASSWORD: instacart
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            project/tests/ci/requirements-lint.txt
+            project/tests/ci/requirements-dbt.txt
+            project/tests/ci/requirements-ruff.txt
+      - name: Install dbt + sqlfluff
+        run: pip install -r tests/ci/requirements-lint.txt
+      - name: Host alias for dbt profile
+        run: echo "127.0.0.1 dwh-postgres" | sudo tee -a /etc/hosts
+      - name: Apply DDL + mini-fixture (схемы и данные для dbt compile/run)
+        run: |
+          psql -h localhost -U instacart -d instacart -v ON_ERROR_STOP=1 -q -f scripts/init.sql
+          psql -h localhost -U instacart -d instacart -v ON_ERROR_STOP=1 -q -v load_batch1=false -f tests/fixtures/seed_raw.sql
+      - name: dbt deps (пакеты нужны dbt-templater)
+        run: dbt deps --project-dir dbt/instacart_dwh --profiles-dir dbt
+      - name: Sqlfluff pass 1 (full-refresh-ветки моделей + сингулярные тесты)
+        run: sqlfluff lint dbt/instacart_dwh/models dbt/instacart_dwh/tests
+      - name: dbt run (создать отношения → is_incremental()=true)
+        run: >-
+          dbt run --project-dir dbt/instacart_dwh --profiles-dir dbt
+          --full-refresh --vars '{"batch_num": 0}'
+      - name: Sqlfluff pass 2 (инкрементальные ветки моделей)
+        run: sqlfluff lint dbt/instacart_dwh/models dbt/instacart_dwh/tests
+
+  compose-validate:
+    name: Docker Compose validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Generate test .env from .env.example
+        run: python scripts/ci_env_from_example.py
+      - name: Validate base compose
+        run: docker compose -f infrastructure/docker-compose.yaml config --quiet
+      - name: Validate compose with datalens profile
+        run: docker compose -f infrastructure/docker-compose.yaml --profile datalens config --quiet
+      - name: Validate compose with monitoring profile
+        run: docker compose -f infrastructure/docker-compose.yaml --profile monitoring config --quiet
+
+  unit-tests:
+    name: Unit tests (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: project/tests/ci/requirements-unit.txt
+      - name: Install Airflow + providers + pytest
+        # Constraints официальные для airflow 3.3.2 / Python 3.13 (как в образе worker).
+        run: >-
+          pip install -r tests/ci/requirements-unit.txt
+          -c https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.13.txt
+      - name: Pytest
+        run: pytest
+
+  dbt-smoke:
+    name: DWH + dbt smoke (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: instacart
+          POSTGRES_PASSWORD: instacart
+          POSTGRES_DB: instacart
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U instacart -d instacart"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: instacart
+      PGPASSWORD: instacart
+      PGDATABASE: instacart
+      INSTACART_DATASOURCE_DBNAME: instacart
+      INSTACART_DATASOURCE_USERNAME: instacart
+      INSTACART_DATASOURCE_PASSWORD: instacart
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: project/tests/ci/requirements-dbt.txt
+      - name: Install dbt
+        run: pip install -r tests/ci/requirements-dbt.txt
+      - name: Host alias for dbt profile
+        # dbt/profiles.yml использует host dwh-postgres (сеть compose);
+        # в CI сервис postgres проброшен на localhost:5432.
+        run: echo "127.0.0.1 dwh-postgres" | sudo tee -a /etc/hosts
+      - name: Integration smoke (DDL + fixture + dbt build x2 + SCD2)
+        run: bash scripts/ci_smoke_dbt.sh

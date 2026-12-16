@@ -1,0 +1,34 @@
+# SQL-линтер CI (TODO 5.1): dbt-модели, диалект postgres, templater dbt.
+# Запуск из project/ (нужны dbt deps, env INSTACART_DATASOURCE_* для profiles.yml
+# и доступный PostgreSQL со схемами init.sql — dbt compile делает introspection):
+#   sqlfluff lint dbt/instacart_dwh/models
+# Стиль (layout/capitalisation/convention) у моделей выдержан в едином авторском
+# стиле и не навязывается линтером; CI ловит структурные ошибки и неоднозначные
+# ссылки — то, что может сломать выполнение или исказить результат.
+[sqlfluff]
+dialect = postgres
+templater = dbt
+rules = aliasing,ambiguous,references,structure
+# Стилевые правила, противоречащие выдержанному стилю моделей (не ошибки):
+#   ambiguous.join (AM05)  — проект пишет `join` вместо `inner join`;
+#   ambiguous.order_by (AM03) — смешанные ASC/DESC в ORDER BY намеренны;
+#   structure.column_order (ST06) — порядок колонок задан контрактами витрин;
+#   structure.join_condition_order (ST09) — порядок таблиц в JOIN — стиль;
+#   structure.simple_case (ST02) — CASE вместо COALESCE — читаемость/стиль;
+#   aliasing.table (AL01) — стиль смешанный: таблицы неявно, подзапросы `as`;
+#   references.consistent (RF03) — консистентность квалификации — стиль.
+exclude_rules = ambiguous.join,ambiguous.order_by,structure.column_order,structure.join_condition_order,structure.simple_case,aliasing.table,references.consistent
+max_line_length = 120
+
+[sqlfluff:rules:references.quoting]
+# "date" квотируется намеренно (keyword-идентификатор, контракт dim_date).
+ignore_words = date
+
+[sqlfluff:rules:references.keywords]
+# Имена колонок-контрактов витрин (DataLens): date/hour/support/month/year —
+# не переименовывать; квотирование "date" отдельно разрешено в RF06.
+ignore_words = date,hour,support,month,year
+
+[sqlfluff:templater:dbt]
+project_dir = dbt/instacart_dwh
+profiles_dir = dbt

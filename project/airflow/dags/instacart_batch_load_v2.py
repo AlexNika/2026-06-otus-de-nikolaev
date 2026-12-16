@@ -87,7 +87,7 @@ import tempfile
 import time
 import warnings
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any, NamedTuple
 
 from airflow.providers.amazon.aws.hooks.s3 import S3Hook
@@ -132,7 +132,7 @@ default_args = make_default_args(owner='airflow')
 
 def _utcnow() -> datetime:
     """Naive UTC — та же конвенция, что и у _load_dt в raw-таблицах."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class _TaskTimer(NamedTuple):
@@ -328,7 +328,7 @@ def load_reference_data() -> dict:
 
     counts_sql = 'SELECT ' + ', '.join(
         f'(SELECT count(*) FROM {RAW_SCHEMA}.{t})' for t in REFERENCE_FILES)
-    counts = dict(zip(REFERENCE_FILES, pg_hook.get_first(counts_sql)))
+    counts = dict(zip(REFERENCE_FILES, pg_hook.get_first(counts_sql), strict=True))
     if all(c > 0 for c in counts.values()):
         with _load_transaction(pg_hook, operation='load_reference',
                                batch_num=None, timer=timer) as cur:
@@ -489,7 +489,7 @@ def check_data_quality(batch_result: dict) -> dict:
     ref_sql = ', '.join(f'(SELECT count(*) FROM {RAW_SCHEMA}.{t})' for t in REFERENCE_FILES)
     row = pg_hook.get_first(f'SELECT {batch_sql}, {ref_sql}', parameters=(batch_num,) * 4)
     orders_count, op_count, unique_users, unique_products = row[:4]
-    reference = dict(zip(REFERENCE_FILES, row[4:]))
+    reference = dict(zip(REFERENCE_FILES, row[4:], strict=True))
 
     quality_report = {
         'batch_num': batch_num,

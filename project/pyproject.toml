@@ -1,0 +1,35 @@
+# Конфигурация инструментов CI (TODO 5.1): ruff (Python lint) и pytest.
+# Упаковка проекта не предполагается — только секции [tool.*].
+# Запуск из project/:
+#   ruff check airflow/dags airflow/plugins data scripts bi tests/unit
+#   pytest
+
+[tool.ruff]
+# Версия Python контейнера airflow-worker (apache/airflow:3.3.2 → 3.13).
+target-version = "py313"
+line-length = 120
+extend-exclude = [
+    ".venv",
+    ".venv-ci",
+    ".venv-profiling",
+    "data/raw",       # исходные CSV / ноутбуки исследования
+    "data/batches",   # сгенерированные батчи
+]
+
+[tool.ruff.lint]
+# E/W — pycodestyle, F — pyflakes, B — bugbear, UP — pyupgrade.
+# Стиль импортов (I) и форматирование не навязываем: кодовая база уже
+# отревена в своём стиле, lint ловит ошибки, а не косметику.
+select = ["E", "F", "W", "B", "UP"]
+
+[tool.ruff.lint.flake8-bugbear]
+# timedelta — иммутабельный дефолт аргумента (make_default_args), B008 ложный.
+extend-immutable-calls = ["timedelta"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+addopts = "-q"
+# DAG-и и _shared импортируются только через conftest (изолированный AIRFLOW_HOME).
+filterwarnings = [
+    "ignore::DeprecationWarning:airflow.*",
+]

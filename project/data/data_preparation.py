@@ -112,9 +112,9 @@ BUCKET_NAME = os.getenv('BUCKET_NAME', default='instacart-bucket')
 SIGNATURE_VERSION = os.getenv('SIGNATURE_VERSION', default='s3v4')
 REGION_NAME = os.getenv('S3_REGION') or 'us-east-1'
 
-NUM_BATCHES = to_int(os.getenv('NUM_BATCHES'), default=30)                 # Number of synthetic batches (emulated "days")
-ORDERS_CHUNKSIZE = to_int(os.getenv('ORDERS_CHUNKSIZE'), default=200_000)  # Rows per chunk for orders.csv processing
-OP_CHUNKSIZE = to_int(os.getenv('OP_CHUNKSIZE'), default=200_000)          # Rows per chunk for order_products processing
+NUM_BATCHES = to_int(os.getenv('NUM_BATCHES'), default=30)                # Synthetic batches (emulated "days")
+ORDERS_CHUNKSIZE = to_int(os.getenv('ORDERS_CHUNKSIZE'), default=200_000)  # Rows per chunk for orders.csv
+OP_CHUNKSIZE = to_int(os.getenv('OP_CHUNKSIZE'), default=200_000)          # Rows per chunk for order_products
 
 # === MINIO CLIENT INITIALIZATION ===
 s3 = boto3.client(
@@ -252,7 +252,9 @@ def prepare_orders() -> dict[int, int]:
 
     # Combine all mappings into a single dictionary
     orders_df = pd.concat(orders_mapping, ignore_index=True)
-    order_to_batch: dict[int, int] = dict(zip(orders_df['order_id'].tolist(), orders_df['batch_num'].tolist()))
+    order_to_batch: dict[int, int] = dict(
+        zip(orders_df['order_id'].tolist(), orders_df['batch_num'].tolist(), strict=True)
+    )
 
     logger.info(f"Orders processed: {len(orders_df)} orders distributed across {NUM_BATCHES} batches")
     return order_to_batch

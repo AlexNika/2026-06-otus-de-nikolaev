@@ -69,7 +69,7 @@ favorite_dept AS (
 SELECT
     uo.user_id,
     uo.src_batch_num,
-    (SELECT MAX(order_date) FROM {{ ref('fct_orders_enriched') }})
+    (SELECT MAX(order_date) FROM {{ ref('fct_orders_enriched') }})  -- noqa: RF02
         - uo.last_order_date                      AS recency_days,
     uo.first_order_date,
     uo.last_order_date,
