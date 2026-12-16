@@ -9,7 +9,7 @@
 -- Двухэтапная агрегация по целочисленным ключам: (product_id, user_id) ->
 -- product_id, один скан enriched. Заменяет COUNT(DISTINCT o.user_id) с
 -- сортировкой 33.8M строк шириной 83 байта (product_name/aisle_name/...)
--- и join fct_order_items × fct_orders до агрегации (ревью 13.12: EXPLAIN
+-- и join fct_order_items × fct_orders до агрегации (EXPLAIN
 -- 6.69M -> ~2.7M cost). Текстовые имена присоединяются ПОСЛЕ агрегации
 -- (49k строк вместо 33.8M).
 WITH pair_agg AS (

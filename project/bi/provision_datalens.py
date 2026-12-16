@@ -20,7 +20,7 @@ read-only пользователем datalens_ro и 9 однокорневых �
   8. Клиенты — когортное удержание   fct_user_retention
   9. Market Basket Analysis          fct_product_cooccurrence
 
-Правила моделирования (ревью 14.12):
+Правила моделирования:
   * join только N:1 / 1:1 по уникальным ключам — без fanout строк;
     агрегаты разных уровней (департамент vs полка) НЕ соединяются;
   * меры sum — только аддитивные счётчики (orders_count, times_ordered,
@@ -135,7 +135,7 @@ DATASETS: list[dict] = [
              "hidden": ["user_id", "first_order_date", "last_order_date",
                         "total_orders",
                         # total_items идентичен dim_users.total_order_items
-                        # (diff=0 на всех 206 209 пользователях, ревью 14.12)
+                        # (diff=0 на всех 206 209 пользователях)
                         "total_items"]},
         ],
     },
@@ -146,7 +146,7 @@ DATASETS: list[dict] = [
              "measures": ["items_count", "reordered_items_count"]},
             # N:1-справочник: только измерения для фильтра/группировки.
             # Мер sum здесь нет: total_orders пользователя иначе умножился бы
-            # на число его заказов (fanout агрегата, ревью P1 #2).
+            # на число его заказов (fanout агрегата).
             {"table": "fct_user_segments",
              "join": {"left": 0, "column": "user_id"},
              "hidden": ["user_id", "src_batch_num", "total_orders", "total_items"]},

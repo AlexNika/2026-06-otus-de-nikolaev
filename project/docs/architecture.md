@@ -4,8 +4,6 @@
 
 Документ описывает технический дизайн: компоненты, слои DWH, оркестрацию и контракты, контуры Data Quality / BI / мониторинга / CI-CD, среды развёртывания и замеры полного прогона. Бизнес-контекст, стейкхолдеры и требования – в [business_requirements.md](business_requirements.md); контракты данных – в [data_cards.md](data_cards.md).
 
-**Статус**: актуально на 16.12.2026 – все контуры реализованы (загрузка, трансформации, DQ, мониторинг, BI, CI/CD); выполнен финальный полный прогон 30 батчей (§9).
-
 ---
 
 ## 1. Общая архитектура (High-Level)
@@ -121,11 +119,11 @@ CD: при merge в `master` – публикация на GitHub Pages (dbt doc
 
 - **Доставка кода**: только через git (PR → CI → merge `master` → `git pull` на Algol).
 - **Тюнинг PostgreSQL на Algol** (серверный `.env`): `shared_buffers=16GB`, `effective_cache_size=32GB`, `work_mem=128MB`, `maintenance_work_mem=4GB`, `shm_size=8gb`, `max_parallel_workers=12`, `max_parallel_workers_per_gather=4`, `DBT_THREADS=4`. Локальный профиль Rigel безопасен для 6 CPU / 16 GB (`shared_buffers=6GB`, `DBT_THREADS=2`).
-- **Изоляция соседних проектов на Algol**: compose-команды строго с `-f /opt/instacart-dwh/project/infrastructure/docker-compose.yaml`; `docker system/volume/network prune` запрещены.
+- **Совмещённый хост**: если на сервере параллельно живут контейнеры других проектов, compose-команды выполнять строго с `-f <путь к project>/infrastructure/docker-compose.yaml`; `docker system/volume/network prune` не выполнять.
 
 ## 9. Замеры финального полного прогона (30 батчей, 33.8M строк)
 
-Финальный прогон выполнен на Algol 16.12.2026 скриптом `scripts/run_full_pipeline.sh`: для каждого батча `batch_00..batch_29` – оркестратор со `start_from=batch_load` (загрузка → staging → dds → marts per-batch), затем финальный `instacart_marts_transform_v2` с `{"batch_num": 29, "full_refresh": true}` (все 18 витрин, включая 6 `mv_heavy`, и полный набор mart-тестов). Сквозное время прогона – **2 ч 07 м 28 с** (15:18:38–17:26:06 UTC), 31/31 DagRun SUCCESS.
+Финальный прогон выполнен на Algol скриптом `scripts/run_full_pipeline.sh`: для каждого батча `batch_00..batch_29` – оркестратор со `start_from=batch_load` (загрузка → staging → dds → marts per-batch), затем финальный `instacart_marts_transform_v2` с `{"batch_num": 29, "full_refresh": true}` (все 18 витрин, включая 6 `mv_heavy`, и полный набор mart-тестов). Сквозное время прогона – **2 ч 07 м 28 с**, 31/31 DagRun SUCCESS.
 
 | Метрика | Значение |
 |---|---|
@@ -142,7 +140,7 @@ CD: при merge в `master` – публикация на GitHub Pages (dbt doc
 
 ## 10. Производительность: ключевые оптимизации
 
-- **`fct_product_cooccurrence`** (self-join, ~249 млн промежуточных пар): pre-hook `SET LOCAL work_mem='256MB'` (партиции HashAggregate 128 → 32, против temp spill), `shm_size` ≥ 4gb для DSM-сегментов parallel agg, tie-breaker в `ROW_NUMBER()`, lift в `numeric`; тег `mv_heavy` – REFRESH только nightly/full-refresh. Итог: 28м 18с → 16м 05с (WSL2) → 75.9 с (Algol).
+- **`fct_product_cooccurrence`** (self-join, ~249 млн промежуточных пар): pre-hook `SET LOCAL work_mem='256MB'` (партиции HashAggregate 128 → 32, против temp spill), `shm_size` ≥ 4gb для DSM-сегментов parallel agg, tie-breaker в `ROW_NUMBER()`, lift в `numeric`; тег `mv_heavy` – REFRESH только nightly/full-refresh. Итог: 28м 18с → 16м 05с (WSL2) → 77.20 с (Algol).
 - **`fct_orders_enriched` / `fct_user_order_history`**: предагрегация позиций по `order_id` из батч-среза (batch-индекс) вместо join по всему слою – EXPLAIN ANALYZE батча 0: 1970 → 1335 мс.
 - **`fct_user_segments`**: incremental + `DISTINCT ON` вместо MV (~15 с/батч против ~7 мин); batch-индекс `fct_orders_enriched` против Seq Scan.
 - **popularity / cart / aisle summary**: агрегация до join имён (cost 6.69M → 2.59M).

@@ -1,16 +1,16 @@
 # Стек мониторинга: Prometheus + Grafana + экспортеры + Alertmanager.
 # КОНТРАКТ:
-#   * переменные — только из project/.env (подключается через env_file: ../.env
+#   * переменные – только из project/.env (подключается через env_file: ../.env
 #     в корневом манифесте infrastructure/docker-compose.yaml);
-#   * prometheus / grafana / postgres-exporter / cadvisor / alertmanager — под профилем monitoring:
+#   * prometheus / grafana / postgres-exporter / cadvisor / alertmanager – под профилем monitoring:
 #       cd infrastructure && docker compose --profile monitoring up -d
 #     ps/logs/down без --profile monitoring эти сервисы не видят (как datalens);
-#   * statsd-exporter БЕЗ профиля — поднимается вместе с базовым стеком: Airflow
+#   * statsd-exporter БЕЗ профиля – поднимается вместе с базовым стеком: Airflow
 #     всегда отправляет метрики (AIRFLOW__METRICS__STATSD_ON=true в airflow compose),
 #     и без контейнера DNS-резолв statsd-exporter падал бы при старте Airflow;
-#   * порт cAdvisor 8080 НЕ пробрасывается на хост (конфликт с Airflow UI 8080) —
+#   * порт cAdvisor 8080 НЕ пробрасывается на хост (конфликт с Airflow UI 8080) –
 #     Prometheus скрейпит его внутри сети instacart-dwh-network;
-#   * UDP 9125 statsd проброшен только на 127.0.0.1 — для локальной проверки
+#   * UDP 9125 statsd проброшен только на 127.0.0.1 – для локальной проверки
 #     инжекции метрик, снаружи хоста недоступен.
 name: instacart-monitoring
 services:
@@ -48,8 +48,8 @@ services:
       start_period: 10s
 
   alertmanager:
-    # Маршрутизация алертов Prometheus. Receiver по умолчанию — null
-    # (алерты видны в UI/API без внешней отправки); каналы — правкой alertmanager.yml.
+    # Маршрутизация алертов Prometheus. Receiver по умолчанию – null
+    # (алерты видны в UI/API без внешней отправки); каналы – правкой alertmanager.yml.
     image: prom/alertmanager:v0.28.1
     container_name: instacart-alertmanager
     restart: unless-stopped
@@ -113,7 +113,7 @@ services:
       - monitoring
     environment:
       # DATA_SOURCE_URI/USER/PASS вместо единого DSN: пароль не требует URL-encoding.
-      # POSTGRES_* в project/.env запрещены (контракт DataLens) — только INSTACART_DATASOURCE_*.
+      # POSTGRES_* в project/.env запрещены (контракт DataLens) – только INSTACART_DATASOURCE_*.
       DATA_SOURCE_URI: dwh-postgres:5432/${INSTACART_DATASOURCE_DBNAME:-instacart}?sslmode=disable
       DATA_SOURCE_USER: ${INSTACART_DATASOURCE_USERNAME:-instacart}
       DATA_SOURCE_PASS: ${INSTACART_DATASOURCE_PASSWORD:-instacart_secret}
@@ -154,9 +154,9 @@ services:
 
   cadvisor:
     # ОГРАНИЧЕНИЕ: Docker с containerd snapshotter (io.containerd.snapshotter.v1)
-    # не имеет overlayfs/layerdb — cAdvisor не может определить read-write layer
-    # и отдаёт только root cgroup. Проверено 14.12 на Rigel (Docker Desktop)
-    # И на Algol (Ubuntu 24.04, Docker CE, cgroup v2): оба со snapshotter.
+    # не имеет overlayfs/layerdb – cAdvisor не может определить read-write layer
+    # и отдаёт только root cgroup. Оба стенда проекта – Docker с containerd snapshotter
+    # (Docker Desktop и Ubuntu 24.04, Docker CE, cgroup v2).
     # На хостах с классическим overlay2-store метрики контейнеров работают полностью.
     image: gcr.io/cadvisor/cadvisor:v0.52.1
     container_name: instacart-cadvisor

@@ -6,15 +6,15 @@
 # Требует gh CLI с правами admin на репозиторий.
 # Использование: bash scripts/setup_branch_protection.sh [OWNER/REPO] [BRANCH]
 #
-# Ключевые решения (согласованы с владельцем 16.12):
+# Ключевые решения:
 # - required_status_checks.strict=false: не требовать up-to-date ветку
-#   (соло-репозиторий, лишний friction при последовательных PR);
+#   (проект ведётся одним автором, лишний friction при последовательных PR);
 # - required_approving_review_count=0: PR обязателен, но approvals не нужны
-#   (владелец не может approve собственный PR);
-# - enforce_admins=false: admin bypass для владельца – CI-job-ы триггерятся
-#   только путями project/**, поэтому hw-only PR (hw01..hw08) не получат
-#   required checks и иначе заблокировались бы навсегда; владелец мержит
-#   такие PR через «Merge without waiting for requirements»;
+#   (approve собственного PR невозможен);
+# - enforce_admins=false: admin bypass – CI-job-ы триггерятся только путями
+#   project/**, поэтому hw-only PR (hw01..hw08) не получат required checks
+#   и иначе заблокировались бы навсегда; такие PR мержатся через
+#   «Merge without waiting for requirements»;
 # - required_linear_history=false: история PR – merge-коммиты;
 # - checks с app_id=15368 (GitHub Actions): гейт засчитывает только checks
 #   этого приложения, а не любые сторонние статусы с тем же именем.

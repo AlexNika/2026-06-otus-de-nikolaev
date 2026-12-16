@@ -8,7 +8,7 @@
 
 -- Агрегация по целочисленным (aisle_id, department_id) напрямую из enriched
 -- (все ключи уже внутри): без join fct_order_items × fct_orders × dim_products
--- до агрегации и без текстовых имён в Sort 33.8M строк (ревью 13.12).
+-- до агрегации и без текстовых имён в Sort 33.8M строк.
 -- department_id/name: полка принадлежит ровно одному департаменту
 -- (инвариант guarded unique-тестом по aisle_id); имена – после агрегации.
 WITH aisle_agg AS (

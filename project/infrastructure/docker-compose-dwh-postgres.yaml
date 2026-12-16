@@ -1,4 +1,4 @@
-# DWH Postgres — целевая БД проекта (dbt / DataLens / в будущем java semantic-layer).
+# DWH Postgres – целевая БД проекта (dbt / DataLens / в будущем java semantic-layer).
 # Все ${VAR} интерполируются из project/.env: файл подключается через include.env_file
 # в infrastructure/docker-compose.yaml. Отдельный .env в infrastructure/ не нужен и запрещён.
 name: instacart-dwh-postgres

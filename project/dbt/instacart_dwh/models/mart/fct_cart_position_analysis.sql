@@ -9,7 +9,7 @@
 -- Агрегация по целочисленному product_id (сортировка для PERCENTILE_CONT
 -- идёт по узкому ключу, без текстовых имён в Sort 33.8M строк); имена
 -- присоединяются после агрегации. unique_buyers – двухэтапный
--- (product_id, user_id) -> product_id вместо COUNT(DISTINCT) (ревью 13.12).
+-- (product_id, user_id) -> product_id вместо COUNT(DISTINCT).
 -- Два скана enriched осознанны: percentile требует построчных значений,
 -- buyers – дедупликации пар; оба агрегата hash-based, без широких сортировок.
 WITH pair_agg AS (
