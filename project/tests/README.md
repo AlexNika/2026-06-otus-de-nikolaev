@@ -1,4 +1,4 @@
-# Тестовый контур проекта (TODO 5.1/5.2)
+# Тестовый контур проекта (TODO 5.1–5.4)
 
 ```text
 tests/
@@ -6,7 +6,8 @@ tests/
 │   ├── requirements-dbt.txt    # dbt-core/dbt-postgres (sql-lint, dbt-smoke)
 │   ├── requirements-ruff.txt   # только ruff (лёгкий job python-lint)
 │   ├── requirements-lint.txt   # sqlfluff + dbt-templater + ruff (sql-lint)
-│   └── requirements-unit.txt   # airflow + провайдеры + pytest (unit-tests)
+│   ├── requirements-unit.txt   # airflow + провайдеры + pytest (unit-tests)
+│   └── requirements-docs.txt   # dbt + markdown (docs-pages, TODO 5.4)
 ├── fixtures/
 │   ├── seed_raw.sql            # мини-фикстура raw: батчи 0/1 (smoke_dbt.sh, CI)
 │   ├── seed_scd2_update.sql    # «опоздавший» заказ батча 0 → SCD2 dim_users (CI)
@@ -29,7 +30,14 @@ scripts/bi/tests/unit), `sql-lint` (sqlfluff, templater dbt, живой postgres
 constraints), `dbt-smoke` (postgres:16 + `scripts/ci_smoke_dbt.sh`: DDL →
 батч 0 → freshness-гейт → full-refresh → батч 1 incremental → full-refresh
 mart → 4 сегмента → SCD2-сценарий с проверкой версий `dds.dim_users`
-и идемпотентности повторного прогона).
+и идемпотентности повторного прогона), `docker-build` (сборка образа
+`airflow-dbt` из `airflow/Dockerfile` без push, кэш GHA + проверка
+`dbt --version` / `airflow version` внутри образа, TODO 5.3).
+
+CD: `.github/workflows/docs-pages.yml` (TODO 5.4) — сборка сайта документации
+(`scripts/ci_docs_site.sh`: dbt docs generate на мини-фикстуре + HTML-профили
+ydata-profiling + карточки данных) и публикация на GitHub Pages при merge
+в `master`. Подробно — [docs/ci_cd.md](../docs/ci_cd.md).
 
 ## Локальный запуск (Rigel, Windows)
 
@@ -71,4 +79,33 @@ mart → 4 сегмента → SCD2-сценарий с проверкой ве
   # INSTACART_DATASOURCE_DBNAME=instacart_ci_smoke (+ пароль из .env),
   # образ airflow-dbt:v3.3.2, postgresql-client доставляется apt-get (под root),
   # скрипт запускается от airflow: su airflow -c 'bash scripts/ci_smoke_dbt.sh'
+  ```
+- **docker-build** (TODO 5.3) — локальная сборка образа и проверка инструментов
+  (в CI то же самое через buildx + GHA cache, без push):
+  ```bash
+  docker build -f airflow/Dockerfile -t airflow-dbt:ci-rehearsal airflow
+  # ENTRYPOINT базового образа — «/entrypoint airflow»: явный --entrypoint обязателен
+  docker run --rm --entrypoint dbt airflow-dbt:ci-rehearsal --version
+  docker run --rm --entrypoint airflow airflow-dbt:ci-rehearsal version
+  ```
+- **docs-pages** (TODO 5.4) — репетиция сборки сайта против отдельной БД
+  `instacart_ci_docs` (создать по аналогии с `instacart_ci_smoke`):
+  ```bash
+  # контейнер в сети compose (PGHOST=dwh-postgres, PGDATABASE=instacart_ci_docs,
+  # INSTACART_DATASOURCE_DBNAME=instacart_ci_docs, PGPASSWORD и пароль из .env);
+  # apt — под root (-u root), pip и скрипт — под airflow (pip-обёртка образа
+  # запрещает root; ENTRYPOINT образа — «/entrypoint airflow», нужен bash):
+  MSYS_NO_PATHCONV=1 docker run --rm -u root --network instacart-dwh-network \
+    -v "$(pwd)":/work -w /work \
+    -e PGHOST=dwh-postgres -e PGDATABASE=instacart_ci_docs \
+    -e PGPASSWORD=<из .env> \
+    -e INSTACART_DATASOURCE_DBNAME=instacart_ci_docs \
+    -e INSTACART_DATASOURCE_USERNAME=instacart \
+    -e INSTACART_DATASOURCE_PASSWORD=<из .env> \
+    --entrypoint bash airflow-dbt:v3.3.2 \
+    -c "apt-get update -qq && apt-get install -y -qq postgresql-client >/dev/null \
+        && su airflow -c 'pip install -q markdown==3.11.4 && bash scripts/ci_docs_site.sh' \
+        && ls -la _site _site/dbt _site/data_profiles"
+  # результат: _site/ (gitignored) — открыть _site/index.html в браузере;
+  # репетиционную БД после проверки можно дропнуть
   ```

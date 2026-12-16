@@ -1,0 +1,5 @@
+# Сборка сайта документации для GitHub Pages (TODO 5.4, job docs-pages):
+# dbt (пины = airflow/Dockerfile, как в requirements-dbt.txt) + markdown
+# для рендера docs/data_cards.md в HTML.
+-r requirements-dbt.txt
+markdown==3.11.4

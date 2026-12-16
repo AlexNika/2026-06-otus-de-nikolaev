@@ -1,0 +1,98 @@
+# CD проекта Instacart DWH (TODO 5.4): публикация документации на GitHub Pages.
+# Сайт: dbt docs (каталог моделей + интерактивный lineage-граф) + HTML-отчёты
+# ydata-profiling (docs/data_profiles, полные данные) + карточки данных.
+# Сборка (job build) идёт и на PR — проверка, что docs generate не сломан;
+# деплой (job deploy) — только при merge в master (push) или workflow_dispatch
+# с master. dbt docs generate требует живую БД: services postgres:16 +
+# мини-фикстура (как в dbt-smoke) — каталог отражает структуру/типы колонок
+# моделей на фикстуре, а не статистику полных 33.8M строк.
+name: Docs (GitHub Pages)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'project/**'
+      - '.github/workflows/docs-pages.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'project/**'
+      - '.github/workflows/docs-pages.yml'
+
+# Один деплой одновременно; PR-сборки не блокируют деплой master (свой group).
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+defaults:
+  run:
+    working-directory: project
+
+jobs:
+  build:
+    name: Docs site build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: instacart
+          POSTGRES_PASSWORD: instacart
+          POSTGRES_DB: instacart
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U instacart -d instacart"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: instacart
+      PGPASSWORD: instacart
+      PGDATABASE: instacart
+      INSTACART_DATASOURCE_DBNAME: instacart
+      INSTACART_DATASOURCE_USERNAME: instacart
+      INSTACART_DATASOURCE_PASSWORD: instacart
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: project/tests/ci/requirements-docs.txt
+      - name: Install dbt + markdown
+        run: pip install -r tests/ci/requirements-docs.txt
+      - name: Host alias for dbt profile
+        # dbt/profiles.yml использует host dwh-postgres (сеть compose);
+        # в CI сервис postgres проброшен на localhost:5432.
+        run: echo "127.0.0.1 dwh-postgres" | sudo tee -a /etc/hosts
+      - name: Build docs site (dbt docs + profiling + data cards)
+        run: bash scripts/ci_docs_site.sh
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: project/_site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    # Только merge в master (push) или ручной запуск с master — не PR.
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
