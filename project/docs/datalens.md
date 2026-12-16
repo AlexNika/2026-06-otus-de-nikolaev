@@ -114,7 +114,7 @@ ID на локальном стенде Rigel (созданы 14.12.2026 **ск�
 `bt021idd8c7it`, connection `p7egmb1m6trq7`; датасеты: `6ovb2ou1m2e8o`,
 `8qxd4uru14t8q`, `2kr7yogrlgi8k`, `k29pg7tqtvyk2`, `8qxebew68hb0q`,
 `q8fyt08z1ryw8`, `ucjzqocwy2xwc`, `sahxom25rlw8a`, `6ovb21cguab4o`.
-На MS-01 ID будут другими – скрипт ищет сущности по именам; структура
+На Algol ID будут другими – скрипт ищет сущности по именам; структура
 датасетов на обоих стендах идентична (создаётся одним кодом).
 
 ## 4. Воспроизведение: `bi/provision_datalens.py`
@@ -183,7 +183,7 @@ DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens.py
   `fct_aisle_summary` – след прерванного full-refresh 13.12):
   `dbt build --select ...` PASS=19/19, MV за 174 с.
 
-## 7. Чеклист деплоя на MS-01 (после merge PR)
+## 7. Чеклист деплоя на Algol (после merge PR)
 
 1. `git pull --ff-only` в `/opt/instacart-dwh`.
 2. Идемпотентно применить `scripts/init.sql` к БД `instacart` (роль
@@ -286,11 +286,12 @@ rank-фильтра показывает честный топ внутри вы
   делает fail-fast при обнаружении секретов в экспорте. ID сущностей в
   экспорте – локального стенда; воспроизведение на другом стенде –
   скриптами provisioning по именам (§4, §8), не импортом экспорта.
-- **Скриншоты вкладок** (полные данные, тёмная тема): `docs/images/`
+- **Скриншоты вкладок** (полные данные, тёмная тема; пересняты на Algol
+  16.12.2026 после финального полного прогона): `docs/images/`
   - `datalens_tab1_executive_overview.png` (1920×1480 – все 24 часа heatmap)
   - `datalens_tab2_assortment.png` (1760×2160)
   - `datalens_tab3_customers_retention.png` (1760×2160)
-  - `datalens_tab4_market_basket.png` (1760×2100)
+  - `datalens_tab4_market_basket.png` (1760×2160)
 - Регенерация: `python3 bi/export_datalens_workbook.py` (экспорт);
   скриншоты снимаются в браузере с высоким viewport вместо fullPage
   (склейка fullPage в IAB ломается на длинных дашбордах). Тема UI v2.9.0

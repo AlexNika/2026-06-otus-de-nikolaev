@@ -58,7 +58,7 @@ CI, поэтому структура моделей, типы колонок, �
 актуальны. Каталог dbt-postgres не содержит row count/размеров (только
 структура, типы и комментарии), поэтому цифры полных данных на сайте
 не публикуются. Профили ydata-profiling, напротив, сняты с полных
-данных (Rigel/MS-01) и закоммичены в `docs/data_profiles/`.
+данных (Rigel/Algol) и закоммичены в `docs/data_profiles/`.
 
 **Публичная чистота Pages**: на страницах сайта используется среднее тире
 (U+2013) вместо длинного (U+2014); ссылки и упоминания приватных рабочих файлов
@@ -109,9 +109,9 @@ bash scripts/setup_branch_protection.sh OWNER/REPO BRANCH
 gh api repos/AlexNika/2026-06-otus-de-nikolaev/branches/master/protection
 ```
 
-## 4. Доставка на MS-01
+## 4. Доставка на Algol
 
-CI/CD не деплоит на MS-01 автоматически: после merge PR владелец выполняет
+CI/CD не деплоит на Algol автоматически: после merge PR владелец выполняет
 `git pull --ff-only` в `/opt/instacart-dwh` и, если менялись
 DDL/.env/compose/образ, применяет соответствующий чеклист
 (`infrastructure/monitoring/README.md`, `docs/datalens.md` §7).

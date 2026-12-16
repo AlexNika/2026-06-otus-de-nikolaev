@@ -16,8 +16,8 @@ RUN (из project/, изолированное окружение .venv-profilin
     uv pip install --python .venv-profiling/Scripts/python.exe -r data/requirements-profiling.txt
 
 INPUT:  DWH PostgreSQL (raw.* / mart.*) – профилируется фактически загруженный
-        слой, а не исходные CSV: отчёты воспроизводимы и на Rigel, и на MS-01
-        (на MS-01 запускать с --host dwh-postgres --port 5432 внутри сети compose
+        слой, а не исходные CSV: отчёты воспроизводимы и на Rigel, и на Algol
+        (на Algol запускать с --host dwh-postgres --port 5432 внутри сети compose
         либо с хоста через проброшенный порт).
 OUTPUT: docs/data_profiles/*.html + summary.json + README.md (сводка прогонов).
 ENV:    project/.env – INSTACART_DATASOURCE_USERNAME/PASSWORD/DBNAME;
@@ -208,7 +208,7 @@ def render_readme(out_dir: Path, summary: dict) -> None:
         '```bash',
         '.venv-profiling/Scripts/python.exe -m data.profile_data            # все 7 отчётов (Windows/Rigel)',
         '.venv-profiling/Scripts/python.exe -m data.profile_data --groups reference',
-        '.venv-profiling/bin/python -m data.profile_data  # Linux/MS-01 (venv – тем же requirements-profiling.txt)',
+        '.venv-profiling/bin/python -m data.profile_data  # Linux/Algol (venv – тем же requirements-profiling.txt)',
         '```',
         '',
         '| Отчёт | Источник | Режим | Всего строк | В профиле | Размер | Сгенерирован (UTC) |',

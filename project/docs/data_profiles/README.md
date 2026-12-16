@@ -8,7 +8,7 @@ HTML-отчёты профилирования слоёв DWH – эталонн
 ```bash
 .venv-profiling/Scripts/python.exe -m data.profile_data            # все 7 отчётов (Windows/Rigel)
 .venv-profiling/Scripts/python.exe -m data.profile_data --groups reference
-.venv-profiling/bin/python -m data.profile_data  # Linux/MS-01 (venv – тем же requirements-profiling.txt)
+.venv-profiling/bin/python -m data.profile_data  # Linux/Algol (venv – тем же requirements-profiling.txt)
 ```
 
 | Отчёт | Источник | Режим | Всего строк | В профиле | Размер | Сгенерирован (UTC) |

@@ -48,7 +48,7 @@ scrape_configs:
       - targets: ["statsd-exporter:9102"]
 
   # CPU/RAM контейнеров Docker; порт 8080 только внутри сети compose.
-  # keep только контейнеры проекта: на MS-01 рядом живут combine-* —
+  # keep только контейнеры проекта: на Algol рядом живут combine-* —
   # их серии не должны копиться в TSDB (фильтр на скрейпе, а не только в Grafana).
   # /? — на части версий Docker/containerd name приходит с ведущим слэшем.
   - job_name: cadvisor

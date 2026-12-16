@@ -102,16 +102,16 @@ allow-list `scheduler,executor,dagrun,dag,ti,pool,triggerer`
 Docker с containerd image store (`docker info` → `DriverStatus:
 io.containerd.snapshotter.v1`) не имеет `overlayfs/layerdb`: cAdvisor не может
 создать контейнеры и отдаёт только root cgroup — панели «Контейнеры Docker»
-пустые. Проверено 14.12 **на обоих стендах**: Rigel (Docker Desktop) и MS-01
+пустые. Проверено 14.12 **на обоих стендах**: Rigel (Docker Desktop) и Algol
 (Ubuntu 24.04, Docker CE, cgroup v2) — оба со snapshotter. На хостах с
 классическим overlay2-store панели заполняются полностью; переключение store
-на MS-01 не выполнялось (затронуло бы соседний проект `combine-*`).
+на Algol не выполнялось (затронуло бы соседний проект `combine-*`).
 Поэтому панели контейнеров удалены из JSON дашборда (пустые графики на
 защите не нужны); scrape-job `cadvisor` оставлен нетронутым — метрики
 доступны ad-hoc-запросами и на хостах с классическим overlay2-store.
 Фильтр `name=~"/?(dwh-postgres|s3minio|instacart-.*)"` действует **на скрейпе**
 (`metric_relabel_configs: keep` в prometheus.yml) — серии соседних проектов
-MS-01 (`combine-*`) не копятся в TSDB; в Grafana тот же фильтр в панелях.
+Algol (`combine-*`) не копятся в TSDB; в Grafana тот же фильтр в панелях.
 `--store_container_labels=false` снижает кардинальность (container_label_* не используются).
 
 ## Дашборды
@@ -134,7 +134,7 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
    запросы, трафик, ёмкость), Airflow (heartbeats, import errors,
    executor/pool slots, частоты и длительности задач/DagRun).
    Панели контейнеров (cAdvisor) намеренно убраны с дашборда: оба стенда
-   (Rigel и MS-01) — Docker с containerd snapshotter, где cAdvisor отдаёт
+   (Rigel и Algol) — Docker с containerd snapshotter, где cAdvisor отдаёт
    только root cgroup, и пустые панели только вызывали бы вопросы.
    Scrape-job `cadvisor` и сервис сохранены — метрики собираются в TSDB для
    ad-hoc PromQL и хостов с классическим overlay2-store; JSON панелей
@@ -144,6 +144,12 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
    firing по severity. Источник — встроенная метрика Prometheus `ALERTS`
    (`alertstate="firing"|"pending"`), поэтому дашборд работает даже без
    Alertmanager (правила оцениваются, `ALERTS` пишется всегда).
+
+Финальные скриншоты всех трёх дашбордов (Algol, 16.12.2026, после полного
+прогона 30 батчей, окно Last 24 hours): `docs/images/grafana_dwh_pipeline.png`,
+`docs/images/grafana_infrastructure_health.png`,
+`docs/images/grafana_alerts_overview.png` (viewport-снимки: склейка fullPage
+в IAB ломается на длинных дашбордах).
 
 Технические колонки Prometheus (`__name__`, `instance`, `job`, `server`)
 исключаются transformation'ом `organize` **до** `merge`: иначе `merge` не
@@ -252,9 +258,9 @@ docker run --rm --entrypoint promtool -v "$PWD:/prom:ro" \
   `--entrypoint promtool` в шапке теста; `model_name` в таблицах дашборда; ссылки
   Alerts в соседних дашбордах; нативный `telegram_configs` в комментарии Alertmanager.
 
-## Деплой на MS-01 после merge
+## Деплой на Algol после merge
 
-Все команды compose на MS-01 выполнять строго с
+Все команды compose на Algol выполнять строго с
 `-f /opt/instacart-dwh/project/infrastructure/docker-compose.yaml`:
 
 ```bash

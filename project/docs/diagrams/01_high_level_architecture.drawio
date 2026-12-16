@@ -1,0 +1,118 @@
+<mxfile host="app.diagrams.net" version="24.7.8">
+  <diagram id="High-Level Architecture" name="High-Level Architecture">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1760" pageHeight="1160" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+<mxCell id="title" value="Instacart DWH – общая архитектура решения (High-Level Architecture)" style="text;html=1;fontSize=18;fontStyle=1;align=left;" vertex="1" parent="1"><mxGeometry x="40" y="20" width="1000" height="30" as="geometry"/></mxCell>
+<mxCell id="env_prod" value="Рабочий стенд – сервер Algol (Ubuntu Server 24.04.5, 24 CPU / 64 GB RAM): Docker-стек, сеть instacart-dwh-network" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=none;strokeColor=#666666;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="360" y="70" width="1360" height="780" as="geometry"/></mxCell>
+<mxCell id="env_dev" value="Среда разработки – ПК Rigel (Windows 11 + WSL2, 6 CPU / 16 GB)" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=none;strokeColor=#666666;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="40" y="70" width="290" height="780" as="geometry"/></mxCell>
+<mxCell id="kaggle" value="Kaggle CSV
+Instacart Market Basket Analysis
+(~730 MB, вне git)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="env_dev"><mxGeometry x="20" y="50" width="250" height="70" as="geometry"/></mxCell>
+<mxCell id="prep" value="data/data_preparation.py
+Python + pandas (chunking) + boto3:
+фильтр eval_set=&#x27;test&#x27;,
+batch_num = user_id % 30,
+30 батчей + справочники" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="env_dev"><mxGeometry x="20" y="160" width="250" height="110" as="geometry"/></mxCell>
+<mxCell id="smoke" value="Локальные проверки:
+smoke_dbt.sh (instacart_smoke),
+testcontainers, pytest / ruff,
+ydata-profiling (.venv-profiling)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="env_dev"><mxGeometry x="20" y="310" width="250" height="100" as="geometry"/></mxCell>
+<mxCell id="git" value="GitHub: PR → CI → merge master
+→ git pull на Algol
+(единственный канал доставки)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="env_dev"><mxGeometry x="20" y="450" width="250" height="90" as="geometry"/></mxCell>
+<mxCell id="e_kaggle_prep" value="CSV" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="env_dev" source="kaggle" target="prep"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_prep_smoke" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;" edge="1" parent="env_dev" source="prep" target="smoke"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="minio" value="MinIO (S3)
+pgsty/minio
+порты 9000 / 9001
+bucket: instacart-bucket" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="env_prod"><mxGeometry x="40" y="50" width="240" height="100" as="geometry"/></mxCell>
+<mxCell id="minio_ref" value="reference/
+aisles, departments, products" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="env_prod"><mxGeometry x="40" y="180" width="240" height="55" as="geometry"/></mxCell>
+<mxCell id="minio_batches" value="batches/batch_00..batch_29/
+orders.csv + order_products.csv
+(prior+train, _source)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="env_prod"><mxGeometry x="40" y="255" width="240" height="70" as="geometry"/></mxCell>
+<mxCell id="e_prep_minio" value="upload (boto3)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="prep" target="minio"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_minio_ref" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;" edge="1" parent="env_prod" source="minio" target="minio_ref"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_minio_batches" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;" edge="1" parent="env_prod" source="minio" target="minio_batches"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="airflow" value="Apache Airflow 3.3.2 – CeleryExecutor (Redis 7.2 + Postgres 16 метаданных), UI :8080" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=#F0F6FF;strokeColor=#6c8ebf;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="env_prod"><mxGeometry x="340" y="50" width="640" height="250" as="geometry"/></mxCell>
+<mxCell id="orch" value="instacart_orchestrator_v2
+сквозной запуск, start_from,
+deferrable-триггеры, таймауты 1/2/2/9 ч" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="airflow"><mxGeometry x="20" y="40" width="290" height="80" as="geometry"/></mxCell>
+<mxCell id="dag_load" value="instacart_batch_load_v2
+MinIO → raw.* (1 батч/прогон)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="airflow"><mxGeometry x="330" y="40" width="290" height="55" as="geometry"/></mxCell>
+<mxCell id="dag_stg" value="instacart_transform_v2
+freshness-гейт + staging" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="airflow"><mxGeometry x="20" y="140" width="190" height="55" as="geometry"/></mxCell>
+<mxCell id="dag_dds" value="instacart_dds_transform_v2
+staging + dds (SCD2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="airflow"><mxGeometry x="230" y="140" width="190" height="55" as="geometry"/></mxCell>
+<mxCell id="dag_mart" value="instacart_marts_transform_v2
+tag:mart (без mv_heavy)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="airflow"><mxGeometry x="440" y="140" width="180" height="55" as="geometry"/></mxCell>
+<mxCell id="dbt" value="dbt-core 1.12.5 + dbt-postgres 1.11.0 + dbt_utils – внутри airflow-worker (кастомный образ airflow-dbt:v3.3.2): SQL-модели, DQ-тесты, source freshness, docs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="env_prod"><mxGeometry x="340" y="325" width="640" height="60" as="geometry"/></mxCell>
+<mxCell id="e_orch_load" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="airflow" source="orch" target="dag_load"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_load_stg" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;" edge="1" parent="airflow" source="dag_load" target="dag_stg"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_stg_dds" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="airflow" source="dag_stg" target="dag_dds"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_dds_mart" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="airflow" source="dag_dds" target="dag_mart"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="dwh" value="DWH – PostgreSQL 16.11 (dwh-postgres, хост-порт 5433 → 5432, БД instacart)" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=#F0F6FF;strokeColor=#6c8ebf;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="env_prod"><mxGeometry x="340" y="420" width="640" height="330" as="geometry"/></mxCell>
+<mxCell id="raw" value="raw
+orders, order_products,
+products, aisles, departments
++ load_log (журнал загрузок)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="dwh"><mxGeometry x="20" y="40" width="290" height="90" as="geometry"/></mxCell>
+<mxCell id="stg" value="staging
+5 views: очистка, типизация,
+синтез order_date от якоря" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="dwh"><mxGeometry x="330" y="40" width="290" height="90" as="geometry"/></mxCell>
+<mxCell id="dds" value="dds – Star Schema
+fct_orders, fct_order_items,
+dim_users (SCD2), dim_products, dim_date" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="dwh"><mxGeometry x="20" y="160" width="290" height="90" as="geometry"/></mxCell>
+<mxCell id="mart" value="mart – витрины (18)
+5 dim-view + 4 incremental-факта
++ 9 materialized views (6 – mv_heavy)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="dwh"><mxGeometry x="330" y="160" width="290" height="90" as="geometry"/></mxCell>
+<mxCell id="control" value="control – аудит и DQ
+dbt_runs, dq_test_results,
+v_dq_summary, v_dq_latest_failures" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="dwh"><mxGeometry x="20" y="270" width="600" height="45" as="geometry"/></mxCell>
+<mxCell id="e_raw_stg" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="dwh" source="raw" target="stg"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_stg_dds" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="dwh" source="stg" target="dds"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_dds_mart" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="dwh" source="dds" target="mart"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_minio_load" value="S3 download" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;exitX=1;exitY=0.3;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="minio_batches" target="dag_load"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_load_raw" value="DELETE+COPY
+(атомарно)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="dag_load" target="raw"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_dbt_dwh" value="SQL-трансформации + тесты" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="dbt" target="dwh"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_airflow_dbt" value="dbt run / test" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.8;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="dag_mart" target="dbt"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="datalens" value="BI – DataLens open-source v2.9.0
+(profile datalens, 9 контейнеров, UI :8088)
+workbook «Instacart DWH»: 9 датасетов,
+дашборд 4 вкладки / 21 чарт
+пользователь datalens_ro (SELECT только mart)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=12;" vertex="1" parent="env_prod"><mxGeometry x="1040" y="420" width="300" height="130" as="geometry"/></mxCell>
+<mxCell id="e_mart_bi" value="SELECT mart.*" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="mart" target="datalens"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="mon" value="Мониторинг (profile monitoring)" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=none;strokeColor=#666666;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="400" y="880" width="1320" height="230" as="geometry"/></mxCell>
+<mxCell id="prom" value="Prometheus :9090
+6 scrape-jobs, retention 15d
+8 правил алертинга" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="mon"><mxGeometry x="20" y="40" width="250" height="80" as="geometry"/></mxCell>
+<mxCell id="am" value="Alertmanager :9093
+группировка / ингибиция
+(receiver – UI стенда)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="mon"><mxGeometry x="300" y="40" width="230" height="80" as="geometry"/></mxCell>
+<mxCell id="graf" value="Grafana :3000
+3 дашборда: DWH &amp; Pipeline,
+Infrastructure Health, Alerts" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="mon"><mxGeometry x="560" y="40" width="250" height="80" as="geometry"/></mxCell>
+<mxCell id="exporters" value="Экспортеры: postgres-exporter (custom SQL:
+load_log / dbt_runs / dq_test_results),
+statsd-exporter (Airflow), MinIO /metrics,
+cAdvisor (root cgroup на containerd)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="mon"><mxGeometry x="840" y="40" width="300" height="80" as="geometry"/></mxCell>
+<mxCell id="mon_note" value="Метрики пайплайнов и DQ читаются из control.* и raw.load_log через postgres-exporter; Grafana provisioning – из git" style="shape=note;whiteSpace=wrap;html=1;backgroundOutline=1;darkOpacity=0.05;fillColor=#FFF9E6;strokeColor=#d6b656;fontSize=11;align=left;spacingLeft=8;" vertex="1" parent="mon"><mxGeometry x="20" y="140" width="1100" height="40" as="geometry"/></mxCell>
+<mxCell id="e_prom_am" value="алерты" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="mon" source="prom" target="am"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_prom_graf" value="PromQL" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="mon" source="prom" target="graf"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_exp_prom" value="scrape" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="mon" source="exporters" target="prom"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_dwh_mon" value="SQL-метрики" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="control" target="exporters"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="ci" value="CI/CD – GitHub Actions
+7 required checks: ruff, sqlfluff (two-pass),
+compose validate, pytest (134), dbt-smoke
+(postgres:16 + фикстура), docker build, docs build
+CD: GitHub Pages – dbt docs + data profiles + карточки" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="env_prod"><mxGeometry x="1040" y="50" width="300" height="150" as="geometry"/></mxCell>
+<mxCell id="pages" value="GitHub Pages
+alexnika.github.io/2026-06-otus-de-nikolaev/" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="env_prod"><mxGeometry x="1040" y="230" width="300" height="60" as="geometry"/></mxCell>
+<mxCell id="e_ci_pages" value="deploy при merge master" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;" edge="1" parent="env_prod" source="ci" target="pages"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e_git_ci" value="PR / push" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;exitX=1;exitY=0.2;exitDx=0;exitDy=0;entryX=0;entryY=0.8;entryDx=0;entryDy=0;" edge="1" parent="1" source="git" target="ci"><mxGeometry x="-0.85" relative="1" as="geometry"><mxPoint as="offset" y="-12"/></mxGeometry></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
