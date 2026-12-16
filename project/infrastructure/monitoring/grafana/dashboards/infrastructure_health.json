@@ -54,7 +54,7 @@
       "icon": "dashboard",
       "url": "/d/instacart-alerts",
       "targetBlank": false,
-      "tooltip": "Дашборд алертов (TODO 3.3)"
+      "tooltip": "Дашборд алертов"
     }
   ],
   "templating": {

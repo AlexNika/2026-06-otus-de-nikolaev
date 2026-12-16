@@ -1,4 +1,4 @@
-# Unit-тесты правил алертинга (promtool test rules). TODO 3.3.
+# Unit-тесты правил алертинга (promtool test rules).
 # НЕ монтируется в Prometheus (каталог tests/ вне mount rules/) — glob
 # rule_files=/etc/prometheus/rules/*.yml не подхватывает этот файл как правило.
 #

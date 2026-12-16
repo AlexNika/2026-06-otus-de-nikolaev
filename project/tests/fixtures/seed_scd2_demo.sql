@@ -1,5 +1,5 @@
 -- tests/fixtures/seed_scd2_demo.sql
--- Управляемая демонстрация SCD Type 2 в dds.dim_users (TODO 2.6, notes.md#N9).
+-- Управляемая демонстрация SCD Type 2 в dds.dim_users.
 -- Запуск: bash scripts/demo_scd2.sh (БД instacart_scd2_demo, инструкция docs/scd2_demo.md).
 --
 -- Сценарий: повторная доставка батча 0 с «опоздавшим» заказом пользователя 30.

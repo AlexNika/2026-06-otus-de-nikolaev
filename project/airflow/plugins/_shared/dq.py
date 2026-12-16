@@ -1,4 +1,4 @@
-"""Персистенция результатов dbt-тестов в control.dq_test_results (TODO 2.4).
+"""Персистенция результатов dbt-тестов в control.dq_test_results.
 
 Парсит target/run_results.json (результаты) и target/manifest.json (имена
 тестов, теги, привязанные модели/источники) после dbt test/build и пишет

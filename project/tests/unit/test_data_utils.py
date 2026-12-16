@@ -1,4 +1,4 @@
-"""Unit-тесты data/utils.py (TODO 5.1): чтение env для хостовых скриптов."""
+"""Unit-тесты data/utils.py: чтение env для хостовых скриптов."""
 
 from __future__ import annotations
 

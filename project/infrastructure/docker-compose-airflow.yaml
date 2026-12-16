@@ -81,7 +81,7 @@ x-airflow-common:
     # The following line can be used to set a custom config file, stored in the local config folder
     # AIRFLOW_CONFIG: '/opt/airflow/config/airflow.cfg'
     AIRFLOW__CORE__DAG_INCLUDE_LIST: '*.py'
-    # Мониторинг (TODO 3.1): метрики Airflow -> statsd-exporter -> Prometheus.
+    # Мониторинг: метрики Airflow -> statsd-exporter -> Prometheus.
     # statsd-exporter поднимается вместе с базовым стеком (без профиля) — DNS всегда резолвится.
     AIRFLOW__METRICS__STATSD_ON: 'true'
     AIRFLOW__METRICS__STATSD_HOST: statsd-exporter

@@ -1,4 +1,4 @@
-# Unit-тесты CI (TODO 5.1): Airflow + провайдеры как в airflow/Dockerfile.
+# Unit-тесты CI: Airflow + провайдеры как в airflow/Dockerfile.
 # Устанавливать с официальными constraints (Python 3.13 — версия образа worker):
 #   pip install -r tests/ci/requirements-unit.txt \
 #     -c https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.13.txt

@@ -1,7 +1,7 @@
-# Мониторинг: Prometheus + Grafana + Alertmanager (TODO 3.1–3.3)
+# Мониторинг: Prometheus + Grafana + Alertmanager
 
 Наблюдаемость инфраструктуры, DWH, ETL-пайплайнов и качества данных.
-Алертинг (3.3): правила Prometheus (3 категории) + Alertmanager + дашборд Grafana.
+Алертинг: правила Prometheus (3 категории) + Alertmanager + дашборд Grafana.
 Контракт имён метрик, на который опираются правила, — ниже.
 
 ## Состав и запуск
@@ -29,7 +29,7 @@ docker compose --profile monitoring up -d     # базовый стек + мон
   **Viewer** (локальный стенд, read-only дашборды). datasource и дашборды
   provisioning'ом из `monitoring/grafana/provisioning/` — всё «из коробки».
 - Prometheus: retention 15d, `--web.enable-lifecycle` (reload конфига через
-  `POST /-/reload` — понадобится для правил алертинга 3.3).
+  `POST /-/reload` — для обновления правил алертинга).
 - MinIO: `MINIO_PROMETHEUS_AUTH_TYPE=public` в `docker-compose-s3minio.yaml`
   (локальный стенд), скрейпятся `/minio/v2/metrics/cluster` и `/minio/v2/metrics/bucket`.
 
@@ -58,7 +58,7 @@ Custom queries (`monitoring/postgres-exporter/queries.yaml`, флаг
 | `dq_failures_latest_{failures,execution_time_sec,age_seconds}{dag_id,layer,test_name,model_name,status,batch_num}` | `control.v_dq_latest_failures` | провалы последнего прогона |
 | `dq_history_{pass_rate,tests_total,tests_failed,checked_ts}{dag_id,layer,batch_num,run_id}` | `control.v_dq_summary`, LIMIT 50 | история pass rate |
 
-Контракты, важные для алертинга (3.3) и дашбордов:
+Контракты, важные для алертинга и дашбордов:
 - **DISTINCT ON обязателен**: повторные загрузки одного батча / ретраи аудит-задачи
   иначе плодят ряды с одинаковыми лейблами → postgres-exporter отдаёт HTTP 500
   («collected before with the same name and label values»).
@@ -114,7 +114,7 @@ io.containerd.snapshotter.v1`) не имеет `overlayfs/layerdb`: cAdvisor н�
 MS-01 (`combine-*`) не копятся в TSDB; в Grafana тот же фильтр в панелях.
 `--store_container_labels=false` снижает кардинальность (container_label_* не используются).
 
-## Дашборды (TODO 3.2)
+## Дашборды
 
 JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновляет их каждые
 30 с (`allowUiUpdates: true` — правки в UI не перезаписывают файлы; изменения
@@ -127,7 +127,7 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
    pass rate), объёмы БД/схем/таблиц.
    Range-панели агрегированы (`min by (dag_id)` staleness, `avg by (dag_id, layer)`
    pass rate): смена `run_id`/`batch_num` в лейблах gauge-метрик не рвёт линии
-   и не дублирует легенду; instant-панели и алерты 3.3 работают с сырыми лейблами.
+   и не дублирует легенду; instant-панели и алерты работают с сырыми лейблами.
 2. **`infrastructure_health.json`** (uid `instacart-infra-health`, 46 панелей):
    доступность таргетов, PostgreSQL (соединения, cache hit, блокировки,
    checkpoints, deadlocks, temp bytes, буферы), MinIO (здоровье, бакет,
@@ -139,7 +139,7 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
    Scrape-job `cadvisor` и сервис сохранены — метрики собираются в TSDB для
    ad-hoc PromQL и хостов с классическим overlay2-store; JSON панелей
    восстанавливается из истории git (коммиты `367857b` / `9aa37d1`).
-3. **`alerts_overview.json`** (uid `instacart-alerts`, TODO 3.3): сводка
+3. **`alerts_overview.json`** (uid `instacart-alerts`): сводка
    firing/pending по severity, таблицы активных и ожидающих алертов, история
    firing по severity. Источник — встроенная метрика Prometheus `ALERTS`
    (`alertstate="firing"|"pending"`), поэтому дашборд работает даже без
@@ -149,12 +149,12 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
 исключаются transformation'ом `organize` **до** `merge`: иначе `merge` не
 склеивает ряды разных запросов (ключ соединения включает `__name__`).
 
-## Алертинг (TODO 3.3)
+## Алертинг
 
 Правила Prometheus (`monitoring/prometheus/rules/instacart_alerts.yml`,
 `rule_files` в `prometheus.yml`, mount `/etc/prometheus/rules`) + Alertmanager
 (`monitoring/alertmanager/alertmanager.yml`) + дашборд Grafana `instacart-alerts`.
-Три категории из TODO: падение DAG/загрузок, провал DQ, недоступность сервисов.
+Три категории алертов: падение DAG/загрузок, провал DQ, недоступность сервисов.
 
 | Алерт | Категория | Severity | Условие |
 |---|---|---|---|
@@ -172,7 +172,7 @@ JSON лежат в `monitoring/grafana/dashboards/`, provisioning обновля
   Правило фильтрует активные `dag_id=~"instacart_.*_v2"` + guard `age_seconds<86400`
   (24 ч). Алерт сам гаснет при следующем успешном прогоне (DISTINCT ON берёт свежую
   строку). Tradeoff: постоянно падающий DAG без прогонов > 24 ч перестаёт алертить
-  (покрывается отдельным staleness-алертом при необходимости — вне 3.3).
+  (покрывается отдельным staleness-алертом при необходимости).
 - **load_reference skipped=0** — не авария: `BatchLoadFailed` только по
   `operation="load_batch"`.
 - **Absent-метрики нарушений**: `dq_failures_latest_failures` отсутствует при чистом
@@ -230,7 +230,7 @@ docker run --rm --entrypoint promtool -v "$PWD:/prom:ro" \
 - Маппинг statsd проверен синтетической UDP-инжекцией и реальным прогоном.
 - Рендер обоих дашбордов проверен в браузере (Grafana 12.1.0).
 
-### Алертинг (3.3)
+### Алертинг
 
 - `promtool check rules` — SUCCESS, 8 правил; `promtool check config` — valid;
   `amtool check-config` — SUCCESS (route, 1 inhibit, 1 receiver).
@@ -254,7 +254,7 @@ docker run --rm --entrypoint promtool -v "$PWD:/prom:ro" \
 
 ## Деплой на MS-01 после merge
 
-По правилу AGENTS.md все команды compose на MS-01 — строго с
+Все команды compose на MS-01 выполнять строго с
 `-f /opt/instacart-dwh/project/infrastructure/docker-compose.yaml`:
 
 ```bash
@@ -267,13 +267,13 @@ docker compose -f /opt/instacart-dwh/project/infrastructure/docker-compose.yaml 
 ```
 
 Пересоздаст airflow-контейнеры (новые env метрик) и s3minio (public metrics).
-Алертинг (3.3): поднимется alertmanager (порт 9093), prometheus пересоздастся
+Алертинг: поднимется alertmanager (порт 9093), prometheus пересоздастся
 с mount правил (`monitoring/prometheus/rules`); Grafana подхватит дашборд
 `instacart-alerts` provisioning'ом. `scripts/init.sql` не менялся — применять не нужно.
 
-## Контракты метрик, учтённые в алертинге (3.3)
+## Контракты метрик, учтённые в алертинге
 
-Правила `instacart_alerts.yml` опираются на эти контракты (реализовано в 3.3):
+Правила `instacart_alerts.yml` опираются на эти контракты:
 
 - `instacart_dbt_last_run_success == 0` зажигается и на **старой** последней
   строке FAILED (например, архивный v1-DAG или неудачный прогон прошлых дней

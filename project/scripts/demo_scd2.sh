@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Управляемая демонстрация SCD Type 2 в dds.dim_users (TODO 2.6, notes.md#N9).
+# Управляемая демонстрация SCD Type 2 в dds.dim_users.
 # Запуск из project/:  bash scripts/demo_scd2.sh [--drop]
 # Инструкция для защиты: docs/scd2_demo.md.
 #

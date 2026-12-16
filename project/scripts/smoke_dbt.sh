@@ -5,7 +5,7 @@
 # Шаги: DDL + батч 0 -> source freshness (DQ-гейт) -> dbt build --full-refresh
 # (чистое пересоздание) -> батч 1 -> dbt build (incremental delete+insert) ->
 # dbt build --full-refresh tag:mart (пересоздание MV) -> проверка покрытия всех 4 сегментов
-# -> персистенция DQ-результатов в control.dq_test_results + v_dq_summary (TODO 2.4)
+# -> персистенция DQ-результатов в control.dq_test_results + v_dq_summary
 # -> негативный тест freshness-гейта (протухший батч 0 не маскируется свежим батчом 1)
 # -> негативный DQ-тест бизнес-правила days_since_prior_order (FAIL обязан персиститься).
 # Пороги сегментации понижены smoke-vars, чтобы на 5 пользователях фикстуры
@@ -41,7 +41,7 @@ SEGMENTS=$($COMPOSE exec -T dwh-postgres psql -U instacart -d instacart_smoke -t
     "SELECT count(DISTINCT user_segment) FROM mart.fct_user_segments" | tr -d '[:space:]')
 [ "$SEGMENTS" = "4" ] || { echo "FAIL: ожидалось 4 сегмента, получено $SEGMENTS"; exit 1; }
 
-# Персистенция DQ (TODO 2.4): результаты последнего dbt build (mart-тесты)
+# Персистенция DQ: результаты последнего dbt build (mart-тесты)
 # сохраняются в control.dq_test_results продакшн-кодом _shared/dq.py.
 # Hook строится из INSTACART_DATASOURCE_* (подменённая dbname=instacart_smoke)
 # через env-connection AIRFLOW_CONN_DWH_POSTGRES; run_id фиксированный —
@@ -91,7 +91,7 @@ fi
 # Возвращаем свежесть фикстуры (при следующем прогоне она пересоздаётся заново).
 $PSQL -d instacart_smoke -c "UPDATE raw.orders SET _load_dt = now() WHERE _batch_num = 0; UPDATE raw.order_products SET _load_dt = now() WHERE _batch_num = 0;"
 
-# Негативный DQ-тест (TODO 2.3/2.4): нарушение бизнес-правила
+# Негативный DQ-тест: нарушение бизнес-правила
 # days_since_prior_order (order_number > 1 с NULL) обязано пойматься
 # сингулярным тестом, а его FAIL — персиститься в control.dq_test_results
 # (exit 1 dbt не мешает записи истории) и попасть в v_dq_latest_failures.

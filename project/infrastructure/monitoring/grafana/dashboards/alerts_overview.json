@@ -1,7 +1,7 @@
 {
   "uid": "instacart-alerts",
   "title": "Instacart DWH — Alerts",
-  "description": "Алертинг TODO 3.3: firing/pending алерты Prometheus (метрика ALERTS). Категории: pipeline (падение DAG/загрузок), dq (провал DQ-тестов), availability (недоступность dwh-postgres/s3minio/airflow-scheduler). Маршрутизация — Alertmanager (http://localhost:9093).",
+  "description": "Алертинг: firing/pending алерты Prometheus (метрика ALERTS). Категории: pipeline (падение DAG/загрузок), dq (провал DQ-тестов), availability (недоступность dwh-postgres/s3minio/airflow-scheduler). Маршрутизация — Alertmanager (http://localhost:9093).",
   "tags": ["instacart", "monitoring", "alerts", "dq"],
   "schemaVersion": 39,
   "version": 1,

@@ -1,4 +1,4 @@
-# SQL-линтер CI (TODO 5.1): dbt-модели, диалект postgres, templater dbt.
+# SQL-линтер CI: dbt-модели, диалект postgres, templater dbt.
 # Запуск из project/ (нужны dbt deps, env INSTACART_DATASOURCE_* для profiles.yml
 # и доступный PostgreSQL со схемами init.sql — dbt compile делает introspection):
 #   sqlfluff lint dbt/instacart_dwh/models

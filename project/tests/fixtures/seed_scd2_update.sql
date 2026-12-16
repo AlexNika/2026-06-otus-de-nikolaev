@@ -1,5 +1,5 @@
 -- tests/fixtures/seed_scd2_update.sql
--- CI-сценарий SCD Type 2 для dds.dim_users (TODO 5.2).
+-- CI-сценарий SCD Type 2 для dds.dim_users.
 -- Применяется ПОСЛЕ первичной сборки батчей 0/1 (scripts/ci_smoke_dbt.sh):
 -- «опоздавший» заказ 1005 пользователя 30 доставляется повторной загрузкой
 -- ТОГО ЖЕ батча 0 (семантика instacart_batch_load_v2: DELETE + COPY батча).

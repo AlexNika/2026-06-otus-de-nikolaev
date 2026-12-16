@@ -1,4 +1,4 @@
-# Provisioning datasource Grafana (TODO 3.1): Prometheus «из коробки».
+# Provisioning datasource Grafana: Prometheus «из коробки».
 # uid=prometheus фиксирован — на него ссылаются JSON-дашборды.
 apiVersion: 1
 datasources:

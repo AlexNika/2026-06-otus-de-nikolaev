@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Интеграционный smoke-тест DWH + dbt для GitHub Actions (TODO 5.2).
+# Интеграционный smoke-тест DWH + dbt для GitHub Actions.
 # В отличие от scripts/smoke_dbt.sh (локальный стенд через docker compose exec),
 # работает напрямую с PostgreSQL по env PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE
 # (в CI — services: postgres:16) и dbt из PATH (pip install dbt-core/dbt-postgres).
