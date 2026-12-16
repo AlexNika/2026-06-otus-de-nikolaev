@@ -13,7 +13,7 @@
 -- RFM-подобная сегментация клиентов без стоимостных метрик. Зерно: user_id.
 -- incremental (delete+insert по src_batch_num): все заказы и позиции
 -- пользователя гарантированно лежат в одном батче (инвариант user_id % 30,
--- тест assert_one_batch_per_user), кросс-пользовательских метрик нет —
+-- тест assert_one_batch_per_user), кросс-пользовательских метрик нет –
 -- пересчитывать все 33.8M строк на каждом батче не нужно (ревью 13.12:
 -- materialized_view стоил ~7 мин на прогон, incremental ~15 с/батч).
 -- src_batch_num сохраняется в витрине (lineage батча, как у прочих фактов);
@@ -28,8 +28,8 @@
 -- recency_days считается от MAX(order_date) витрины заказов, а не от var:
 -- при согласованных переменных это та же якорная дата, но рассинхрон
 -- order_anchor_date между dds- и mart-прогонами не даст отрицательных значений.
--- favorite_department — департамент с наибольшим числом купленных позиций
--- (при равенстве — меньший department_id); DISTINCT ON вместо WindowAgg.
+-- favorite_department – департамент с наибольшим числом купленных позиций
+-- (при равенстве – меньший department_id); DISTINCT ON вместо WindowAgg.
 WITH user_orders AS (
     SELECT
         user_id,

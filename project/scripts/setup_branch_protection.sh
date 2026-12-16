@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Настройка защиты ветки master в GitHub (TODO 5.5).
-# Соответствует правилу AGENTS.md: в master напрямую ничего не коммитим —
+# Настройка защиты ветки master в GitHub.
+# Соответствует Git Workflow проекта: в master напрямую ничего не коммитим –
 # только через PR с зелёным CI. Идемпотентно (PUT перезаписывает правила).
 #
 # Требует gh CLI с правами admin на репозиторий.
@@ -11,11 +11,13 @@
 #   (соло-репозиторий, лишний friction при последовательных PR);
 # - required_approving_review_count=0: PR обязателен, но approvals не нужны
 #   (владелец не может approve собственный PR);
-# - enforce_admins=false: admin bypass для владельца — CI-job-ы триггерятся
+# - enforce_admins=false: admin bypass для владельца – CI-job-ы триггерятся
 #   только путями project/**, поэтому hw-only PR (hw01..hw08) не получат
 #   required checks и иначе заблокировались бы навсегда; владелец мержит
 #   такие PR через «Merge without waiting for requirements»;
-# - required_linear_history=false: история PR — merge-коммиты.
+# - required_linear_history=false: история PR – merge-коммиты;
+# - checks с app_id=15368 (GitHub Actions): гейт засчитывает только checks
+#   этого приложения, а не любые сторонние статусы с тем же именем.
 set -euo pipefail
 
 REPO="${1:-AlexNika/2026-06-otus-de-nikolaev}"
@@ -26,13 +28,13 @@ gh api --method PUT "repos/$REPO/branches/$BRANCH/protection" --input - <<'JSON'
   "required_status_checks": {
     "strict": false,
     "checks": [
-      {"context": "Python lint (ruff)"},
-      {"context": "SQL lint (sqlfluff)"},
-      {"context": "Docker Compose validation"},
-      {"context": "Unit tests (pytest)"},
-      {"context": "DWH + dbt smoke (PostgreSQL 16)"},
-      {"context": "Airflow image build"},
-      {"context": "Docs site build"}
+      {"context": "Python lint (ruff)", "app_id": 15368},
+      {"context": "SQL lint (sqlfluff)", "app_id": 15368},
+      {"context": "Docker Compose validation", "app_id": 15368},
+      {"context": "Unit tests (pytest)", "app_id": 15368},
+      {"context": "DWH + dbt smoke (PostgreSQL 16)", "app_id": 15368},
+      {"context": "Airflow image build", "app_id": 15368},
+      {"context": "Docs site build", "app_id": 15368}
     ]
   },
   "enforce_admins": false,

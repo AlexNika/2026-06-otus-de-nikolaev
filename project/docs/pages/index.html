@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Instacart DWH — документация</title>
+<title>Instacart DWH – документация</title>
 <style>
 body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; max-width: 860px;
        margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #1f2328; }
@@ -20,7 +20,7 @@ footer { margin-top: 2.5rem; font-size: .85rem; color: #57606a; }
 </style>
 </head>
 <body>
-<h1>Instacart DWH — документация</h1>
+<h1>Instacart DWH – документация</h1>
 <p>Выпускной проект OTUS Data Engineer: DWH и аналитические витрины для сети
 супермаркетов на данных Instacart Market Basket Analysis (~3.35M заказов,
 ~33.8M позиций корзин, 30 батчей, PostgreSQL 16 + dbt + Airflow + MinIO +
@@ -29,11 +29,12 @@ DataLens + Prometheus/Grafana).</p>
 <h2>dbt docs</h2>
 <ul>
   <li><a href="dbt/index.html">Каталог моделей и интерактивный lineage-граф</a>
-      — staging &rarr; dds (SCD2) &rarr; mart, описания колонок и тестов.</li>
+      – staging &rarr; dds (SCD2) &rarr; mart, описания колонок и тестов.</li>
 </ul>
 <p class="note">Каталог dbt docs собирается в CI на мини-фикстуре (PostgreSQL 16):
-структура моделей, типы колонок и lineage актуальны, статистика каталога
-(row count, размеры) отражает фикстуру, а не полные 33.8M строк.</p>
+структура моделей, типы колонок, описания и lineage актуальны. Каталог
+dbt-postgres не содержит row count/размеров, поэтому цифры полных данных
+(33.8M строк) на сайте не публикуются – они приведены в профилях ниже.</p>
 
 <h2>Профили данных (ydata-profiling, полные данные)</h2>
 <ul>
@@ -48,7 +49,7 @@ DataLens + Prometheus/Grafana).</p>
 
 <h2>Контракты и документация</h2>
 <ul>
-  <li><a href="data_cards.html">Карточки данных (Data Cards)</a> — сущности,
+  <li><a href="data_cards.html">Карточки данных (Data Cards)</a> – сущности,
       гранулярность, допустимые диапазоны, пропуски, SLA свежести.</li>
   <li><a href="https://github.com/AlexNika/2026-06-otus-de-nikolaev/blob/master/project/docs/architecture.md">Архитектура решения</a> (GitHub)</li>
   <li><a href="https://github.com/AlexNika/2026-06-otus-de-nikolaev/blob/master/project/docs/datalens.md">DataLens: датасеты и дашборды</a> (GitHub)</li>

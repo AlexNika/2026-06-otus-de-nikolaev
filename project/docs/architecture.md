@@ -17,7 +17,7 @@
 | Стейкхолдер | Бизнес-вопросы | Целевые витрины (`mart.*`) |
 |---|---|---|
 | **Операционный директор / Логистика** | В какие дни недели и часы пиковая нагрузка на сборку и доставку? Как меняется средний размер корзины в будни и выходные? | `fct_hourly_order_patterns`, `fct_daily_orders_kpi`, `fct_orders_enriched` |
-| **Категорийный менеджер** | Какие департаменты и полки формируют основной объём? Какие товары покупают чаще всего, а какие — чаще всего повторно? Что кладут в корзину первым (якорные товары)? | `fct_department_summary`, `fct_aisle_summary`, `fct_product_popularity`, `fct_reorder_summary`, `fct_cart_position_analysis` |
+| **Категорийный менеджер** | Какие департаменты и полки формируют основной объём? Какие товары покупают чаще всего, а какие – чаще всего повторно? Что кладут в корзину первым (якорные товары)? | `fct_department_summary`, `fct_aisle_summary`, `fct_product_popularity`, `fct_reorder_summary`, `fct_cart_position_analysis` |
 | **Маркетолог / CRM** | Какие сегменты клиентов существуют? Как растёт размер корзины по мере лояльности клиента? Как ведёт себя когортное удержание? | `dim_users`, `fct_user_order_history`, `fct_user_retention`, `fct_user_segments` |
 | **Продуктовый аналитик / Мерчендайзинг** | Какие товары чаще всего покупают вместе для кросс-продаж и рекомендаций «с этим товаром берут»? | `fct_product_cooccurrence` (`support`, `confidence`, `lift`) |
 | **Инженер данных / Поддержка** | Все ли батчи загружены без потерь? Сколько длится пайплайн? Проходят ли тесты качества данных? Хватает ли ресурсов БД? | `raw.load_log`, `control.dbt_runs`, `control.dq_test_results` *(план)*, Grafana |
@@ -26,7 +26,7 @@
 
 ## 2. Характеристика источника данных и допущения
 
-- **Источник**: Kaggle — *Instacart Market Basket Analysis*.
+- **Источник**: Kaggle – *Instacart Market Basket Analysis*.
 - **Объём** (после фильтрации `eval_set = 'test'`):
   - `orders`: ~3.35 млн заказов;
   - `order_products` (`prior` + `train`): ~33.8 млн строк;
@@ -34,7 +34,7 @@
   - `products`: ~49.7 тыс. товаров, `aisles`: 134 полки, `departments`: 21 департамент.
 - **Ключевые архитектурные допущения**:
   1. **Фильтрация `eval_set = 'test'`**: у тестовых заказов в исходном датасете отсутствует состав корзины, поэтому они исключаются при подготовке батчей (`data/data_preparation.py`).
-  2. **Инкрементальная эмуляция (`user_id % 30`)**: датасет детерминированно разбит на 30 батчей (`batch_00`..`batch_29`). Все заказы одного пользователя гарантированно попадают в один батч — это обеспечивает корректность инкрементальной сборки `dds.dim_users` (SCD2) и оконных функций в `mart.fct_user_order_history`.
+  2. **Инкрементальная эмуляция (`user_id % 30`)**: датасет детерминированно разбит на 30 батчей (`batch_00`..`batch_29`). Все заказы одного пользователя гарантированно попадают в один батч – это обеспечивает корректность инкрементальной сборки `dds.dim_users` (SCD2) и оконных функций в `mart.fct_user_order_history`.
   3. **Синтетические даты (`order_date`)**: в исходном датасете нет календарных дат, только относительные `days_since_prior_order`, `order_dow`, `order_hour_of_day`. В `staging.stg_orders` даты восстанавливаются от якорной даты `order_anchor_date` (`2026-01-15`) обратным кумулятивным суммированием `days_since_prior_order`. *Следствие*: временной диапазон сжат к якорной дате, и когортный `retention_rate` близок к 1.0 (витрина демонстрирует механику когортного расчёта, а не естественный отток).
   4. **Отсутствие цен/выручки**: в датасете нет стоимостных показателей, поэтому аналитика строится на натуральных метриках (заказы, позиции, размер корзины, Reorder Rate, охват аудитории).
 
@@ -81,8 +81,8 @@ Kaggle CSV ──▶ data_preparation.py ──▶ MinIO (instacart-bucket: refe
 
 ### Ключевые инженерные решения
 - **Атомарность и идемпотентность загрузки `raw`**: скачивание из MinIO и потоковая подготовка CSV выполняются до открытия транзакции; `DELETE WHERE _batch_num = N` + `COPY FROM STDIN` + запись в `raw.load_log` выполняются в одной транзакции.
-- **Контрактная оркестрация**: каждый downstream DAG проверяет не только Airflow Variable `instacart_last_batch`, но и фактический источник правды — `raw.load_log` и статус upstream-прогона в `control.dbt_runs`. Сквозной оркестратор (`instacart_orchestrator_v2`) использует `deferrable=True`, `fail_when_dag_is_paused=True`, per-stage таймауты (1/2/2/9 ч) и параметр `start_from`.
-- **Гибридная материализация `mart`**: детальные факты — `incremental (delete+insert)` с индексами через макрос `ensure_index`; кросс-батчевые витрины — `materialized_view` с уникальными индексами; справочники — `view`.
+- **Контрактная оркестрация**: каждый downstream DAG проверяет не только Airflow Variable `instacart_last_batch`, но и фактический источник правды – `raw.load_log` и статус upstream-прогона в `control.dbt_runs`. Сквозной оркестратор (`instacart_orchestrator_v2`) использует `deferrable=True`, `fail_when_dag_is_paused=True`, per-stage таймауты (1/2/2/9 ч) и параметр `start_from`.
+- **Гибридная материализация `mart`**: детальные факты – `incremental (delete+insert)` с индексами через макрос `ensure_index`; кросс-батчевые витрины – `materialized_view` с уникальными индексами; справочники – `view`.
 - **Единый источник конфигурации**: единственный `project/.env` подключается через `include[].env_file` в `infrastructure/docker-compose.yaml` без конфликта с внутренними переменными DataLens.
 
 ### Топология развёртывания и цикл разработки
@@ -95,15 +95,15 @@ Kaggle CSV ──▶ data_preparation.py ──▶ MinIO (instacart-bucket: refe
 - **Доставка кода на сервер**: изменения разрабатываются и проверяются локально на Rigel, проходят Pull Request и merge в `master`, после чего доставляются на MS-01 через `git pull`.
 - **Тюнинг PostgreSQL / dbt на MS-01** (в локальном серверном `.env`): `shared_buffers=16GB`, `effective_cache_size=32GB`, `work_mem=128MB`, `maintenance_work_mem=4GB`, `shm_size=8gb`, `max_parallel_workers=12`, `max_parallel_workers_per_gather=4`, `DBT_THREADS=4`.
 - **Замеры полного прогона на MS-01 (30 батчей, 3.35M заказов / 33.82M позиций)**:
-  - Загрузка батча в `raw.*` (`COPY` из MinIO): **5.66 с** в среднем (весь `batch_load` DagRun — **9.9 с**).
+  - Загрузка батча в `raw.*` (`COPY` из MinIO): **5.66 с** в среднем (весь `batch_load` DagRun – **9.9 с**).
   - Послойные per-batch трансформации + тесты: `staging` **29.4 с**, `dds` **58.2 с**, `mart` (без `tag:mv_heavy`) **33.4 с** в среднем.
-  - Финальный `full_refresh` всех 18 витрин `mart.*` (включая 6 тяжёлых `tag:mv_heavy`) + 161 dbt-тест на 33.82M строках: **129.8 с** (сборка моделей — **97.6 с**, тесты — **25.2 с**; `fct_product_cooccurrence` — **75.9 с** против **16м 05с** на WSL2, ускорение **×12.7**).
+  - Финальный `full_refresh` всех 18 витрин `mart.*` (включая 6 тяжёлых `tag:mv_heavy`) + 161 dbt-тест на 33.82M строках: **129.8 с** (сборка моделей – **97.6 с**, тесты – **25.2 с**; `fct_product_cooccurrence` – **75.9 с** против **16м 05с** на WSL2, ускорение **×12.7**).
 
 ---
 
 ## 4. Запланированные диаграммы (`draw.io`)
 
 В каталоге `project/docs/diagrams/` к защите планируется подготовить 3 схемы (`.drawio` + экспорт `.png`):
-1. `01_high_level_architecture.drawio` — общая компонентная архитектура (контейнеры, сети, порты, потоки данных, BI и мониторинг).
-2. `02_dwh_data_model.drawio` — ER-схема слоёв `raw` → `staging` → `dds` → `mart` с указанием типов материализации и ключей.
-3. `03_pipeline_orchestration_and_dq.drawio` — схема работы `instacart_orchestrator_v2`, контрактов между DAG-ами (`raw.load_log`, `control.dbt_runs`, `control.dq_test_results`) и точек контроля качества данных.
+1. `01_high_level_architecture.drawio` – общая компонентная архитектура (контейнеры, сети, порты, потоки данных, BI и мониторинг).
+2. `02_dwh_data_model.drawio` – ER-схема слоёв `raw` → `staging` → `dds` → `mart` с указанием типов материализации и ключей.
+3. `03_pipeline_orchestration_and_dq.drawio` – схема работы `instacart_orchestrator_v2`, контрактов между DAG-ами (`raw.load_log`, `control.dbt_runs`, `control.dq_test_results`) и точек контроля качества данных.
