@@ -9,7 +9,7 @@
 -- в другой, анти-join это поймает (инвариант: позиции заказа лежат в том же
 -- батче; проверяем заказы батча против ВСЕХ raw.order_products).
 -- Скан по idx_raw_orders_batch + idx_raw_order_products_order_id вместо
--- полного anti-join 3.35M × 33.8M на каждом из 30 батчей (ревью 14.12).
+-- полного anti-join 3.35M × 33.8M на каждом из 30 батчей.
 -- batch_num = -1 (ручной прогон без --vars) – проверка всех заказов.
 {% set batch_num = var('batch_num', -1) | int %}
 select

@@ -2,17 +2,18 @@
 
 > Контракты качества данных DWH Instacart: сущности, гранулярность, допустимые
 > диапазоны, ожидания по пропускам, SLA свежести и владельцы.
-> Числовые характеристики зафиксированы по **полному прогону** (30 батчей,
-> 3.35M заказов / 33.82M позиций) на PostgreSQL 16.
+> Числовые характеристики зафиксированы по **финальному полному прогону**
+> (30 батчей, 3.35M заказов / 33.82M позиций) на PostgreSQL 16: 7035 DQ-проверок,
+> 100% pass; замеры времени и объёмов – [architecture.md](architecture.md) §9.
 >
 > Связанные артефакты:
 > - HTML-профили `ydata-profiling`: [`docs/data_profiles/`](data_profiles/README.md) (генерация – `data/profile_data.py`);
 > - dbt-тесты и DQ-история: `dbt/instacart_dwh/models/*/schema.yml`, `tests/{raw,dds,mart}/`, `control.dq_test_results` / `control.v_dq_summary`;
 > - SCD2-демо: [`docs/scd2_demo.md`](scd2_demo.md);
-> - архитектура и стейкхолдеры: [`docs/architecture.md`](architecture.md).
+> - архитектура: [`docs/architecture.md`](architecture.md); бизнес-контекст и стейкхолдеры: [`docs/business_requirements.md`](business_requirements.md).
 
 **Владелец данных (Data Owner / Steward)**: автор проекта, Data Engineer (Alexander Nikolaev) – учебный проект OTUS DE-2026-06.
-**Бизнес-потребители витрин `mart.*`**: операционный директор/логистика, категорийный менеджер, маркетолог/CRM, продуктовый аналитик (маппинг «вопрос → витрина» – в `docs/architecture.md`).
+**Бизнес-потребители витрин `mart.*`**: операционный директор/логистика, категорийный менеджер, маркетолог/CRM, продуктовый аналитик (маппинг «вопрос → витрина → дашборд» – в `docs/business_requirements.md`).
 
 ---
 

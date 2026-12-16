@@ -1,4 +1,4 @@
-# DWH Postgres — целевая БД проекта (dbt / DataLens / в будущем java semantic-layer).
+# DWH Postgres – целевая БД проекта (dbt / DataLens / в будущем java semantic-layer).
 # Все ${VAR} интерполируются из project/.env: файл подключается через include.env_file
 # в infrastructure/docker-compose.yaml. Отдельный .env в infrastructure/ не нужен и запрещён.
 name: instacart-dwh-postgres
@@ -7,9 +7,9 @@ services:
     image: postgres:16.11
     container_name: dwh-postgres
     restart: always
-    shm_size: ${PG_SHM_SIZE:-4gb}   # /dev/shm для dynamic shared memory (parallel hash join/agg); дефолт 4gb под WSL2 16GB, на MS-01 (64GB) можно задать 8gb в project/.env
+    shm_size: ${PG_SHM_SIZE:-4gb}   # /dev/shm для dynamic shared memory (parallel hash join/agg); дефолт 4gb под WSL2 16GB, на Algol (64GB) можно задать 8gb в project/.env
     # Параметры Postgres вынесены в PG_* переменные (project/.env) с безопасными
-    # дефолтами под WSL2 VM 6 CPU / 16 GB. На сервере (например MS-01 24 CPU / 64 GB)
+    # дефолтами под WSL2 VM 6 CPU / 16 GB. На сервере (например Algol 24 CPU / 64 GB)
     # переопределяются в project/.env без правки compose-файла.
     command:
       - postgres

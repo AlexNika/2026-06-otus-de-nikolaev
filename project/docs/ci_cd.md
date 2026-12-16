@@ -29,8 +29,7 @@ Concurrency: `ci-project-<ref>`, устаревшие прогоны отмен�
 ## 2. CD – `.github/workflows/docs-pages.yml`
 
 Публикация документации на **GitHub Pages**:
-<https://alexnika.github.io/2026-06-otus-de-nikolaev/> *(ссылка актуальна после
-первого деплоя из master)*.
+<https://alexnika.github.io/2026-06-otus-de-nikolaev/>.
 
 - **Триггеры**: `push` в `master` (merge PR) и `workflow_dispatch` – деплой;
   `pull_request` – только сборка сайта (job `build`, required check
@@ -58,7 +57,7 @@ CI, поэтому структура моделей, типы колонок, �
 актуальны. Каталог dbt-postgres не содержит row count/размеров (только
 структура, типы и комментарии), поэтому цифры полных данных на сайте
 не публикуются. Профили ydata-profiling, напротив, сняты с полных
-данных (Rigel/MS-01) и закоммичены в `docs/data_profiles/`.
+данных (Rigel/Algol) и закоммичены в `docs/data_profiles/`.
 
 **Публичная чистота Pages**: на страницах сайта используется среднее тире
 (U+2013) вместо длинного (U+2014); ссылки и упоминания приватных рабочих файлов
@@ -87,18 +86,18 @@ bash scripts/setup_branch_protection.sh OWNER/REPO BRANCH
 
 - **Запрет прямого push в `master`** – только через Pull Request
   (`required_pull_request_reviews`, `required_approving_review_count: 0` –
-  соло-репозиторий, владелец не может approve собственный PR).
+  проект ведётся одним автором, approve собственного PR невозможен).
 - **Обязательные CI status checks (7)**: `Python lint (ruff)`,
   `SQL lint (sqlfluff)`, `Docker Compose validation`, `Unit tests (pytest)`,
   `DWH + dbt smoke (PostgreSQL 16)`, `Airflow image build`, `Docs site build`.
   Все checks с `app_id: 15368` (GitHub Actions) – гейт засчитывает только
   checks этого приложения. `strict: false` – не требовать up-to-date ветку
   (лишний friction при последовательных PR в соло-репозитории).
-- **`enforce_admins: false` (admin bypass)** – осознанное решение владельца:
-  CI триггерится только `project/**`, поэтому PR, меняющие исключительно
-  `hw01..hw08`, не получают required checks и без bypass заблокировались бы
-  навсегда. Владелец мержит такие PR через «Merge without waiting for
-  requirements»; проектные PR гейтятся CI полностью.
+- **`enforce_admins: false` (admin bypass)** – CI триггерится только
+  `project/**`, поэтому PR, меняющие исключительно `hw01..hw08`, не получают
+  required checks и без bypass заблокировались бы навсегда. Такие PR мержатся
+  через «Merge without waiting for requirements»; проектные PR гейтятся CI
+  полностью.
 - Запрет force-push и удаления ветки; `required_conversation_resolution: true`
   (все review-комментарии должны быть resolved); линейная история не требуется
   (PR мержатся merge-коммитами).
@@ -109,9 +108,9 @@ bash scripts/setup_branch_protection.sh OWNER/REPO BRANCH
 gh api repos/AlexNika/2026-06-otus-de-nikolaev/branches/master/protection
 ```
 
-## 4. Доставка на MS-01
+## 4. Доставка на Algol
 
-CI/CD не деплоит на MS-01 автоматически: после merge PR владелец выполняет
+CI/CD не деплоит на Algol автоматически: после merge PR выполняется
 `git pull --ff-only` в `/opt/instacart-dwh` и, если менялись
-DDL/.env/compose/образ, применяет соответствующий чеклист
+DDL/.env/compose/образ, применяется соответствующий чеклист
 (`infrastructure/monitoring/README.md`, `docs/datalens.md` §7).

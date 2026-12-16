@@ -110,7 +110,7 @@ dbt source freshness --select source:raw                            # batch_num=
 
 ### Факты (incremental-таблицы, delete+insert по `src_batch_num`)
 
-В `fct_orders_enriched` и `fct_user_order_history` метрики корзины предагрегируются по `order_id` из батч-среза `fct_order_items` (батч-фильтр в `WHERE` агрегации использует `idx_fct_order_items_batch_num`), затем join 1:1 к заказам батча. Прежний предикат `op.src_batch_num` в `ON` левого join batch-индекс не использовал (план шёл по `idx_fct_order_items_order_id` + Filter) и искажал оценку строк в ~10 раз из-за предположения независимости колонок; EXPLAIN ANALYZE батча 0: старая форма 1970 ms, предагрегация 1335 ms (ревью 13.12).
+В `fct_orders_enriched` и `fct_user_order_history` метрики корзины предагрегируются по `order_id` из батч-среза `fct_order_items` (батч-фильтр в `WHERE` агрегации использует `idx_fct_order_items_batch_num`), затем join 1:1 к заказам батча. Прежний предикат `op.src_batch_num` в `ON` левого join batch-индекс не использовал (план шёл по `idx_fct_order_items_order_id` + Filter) и искажал оценку строк в ~10 раз из-за предположения независимости колонок; EXPLAIN ANALYZE батча 0: старая форма 1970 ms, предагрегация 1335 ms.
 
 **fct_orders_enriched** – заказы с метриками корзины. Зерно: заказ.
 `order_id`, `user_id`, `order_date/dow/hour_of_day`, `order_number`, `days_since_prior_order`, `src_source`, `src_batch_num` + `items_count` (позиций в корзине), `reordered_items_count`, `reorder_rate` (доля повторных покупок в корзине, 0..1), `distinct_products_count`.
@@ -124,7 +124,7 @@ dbt source freshness --select source:raw                            # batch_num=
 Все колонки заказа + `items_count`, `reordered_items_count`, `cumulative_orders` (порядковый номер заказа пользователя = `order_number`), `cumulative_items`, `cumulative_reordered_items`, `running_avg_items_per_order` (скользящий средний размер корзины).
 Как пользоваться: RFM-подобный анализ, «путь пользователя» (рост корзины со временем), когортные графики среднего чека. Корректна при побатчевой загрузке, т.к. вся история пользователя попадает в один батч.
 
-**fct_user_segments** – RFM-подобная сегментация клиентов без стоимостных метрик. Зерно: `user_id` (206 тыс. строк). **Incremental** (delete+insert по `src_batch_num`): все заказы и позиции пользователя лежат в одном батче (инвариант `user_id % 30`), кросс-пользовательских метрик нет – полный пересчёт 33.8M строк на каждом батче не нужен (~15 с/батч вместо ~7 мин у materialized_view, ревью 13.12).
+**fct_user_segments** – RFM-подобная сегментация клиентов без стоимостных метрик. Зерно: `user_id` (206 тыс. строк). **Incremental** (delete+insert по `src_batch_num`): все заказы и позиции пользователя лежат в одном батче (инвариант `user_id % 30`), кросс-пользовательских метрик нет – полный пересчёт 33.8M строк на каждом батче не нужен (~15 с/батч вместо ~7 мин у materialized_view).
 Метрики: `recency_days` (от `MAX(order_date)` витрины заказов до последнего заказа пользователя; при согласованных vars равен якорной дате, рассинхрон `order_anchor_date` не даёт отрицательных значений), `total_orders` (Frequency), `total_items` / `avg_basket_size` (Volume), `avg_days_between_orders` (среднее `days_since_prior_order` по заказам 2+; NULL для пользователей с одним заказом), `user_reorder_rate` (пожизненная доля повторных покупок), `favorite_department_id`/`favorite_department` (департамент с наибольшим числом купленных позиций, `DISTINCT ON` вместо WindowAgg), `user_segment`.
 Сегменты (пороги – `vars segment_*` в `dbt_project.yml`, калиброваны по распределению датасета):
 - `Champions` – `total_orders >= 30` и `user_reorder_rate >= 0.6`;
@@ -132,7 +132,7 @@ dbt source freshness --select source:raw                            # batch_num=
 - `Regular` – `total_orders >= 4`;
 - `Occasional / At Risk` – остальные.
 Особенность датасета: последний заказ каждого пользователя приходится на якорную дату, поэтому `recency_days = 0` у всех (аналогично retention ~ 1.0) – сегментация опирается на Frequency и лояльность, а не на Recency.
-В витрине сохраняется `src_batch_num` (lineage батча, как у прочих incremental-фактов); батч-сканы опираются на `idx_fct_orders_enriched_batch_num` и `idx_fct_order_items_enriched_batch_num` (post_hook обеих моделей) – без них incremental-батч segments делал полный Seq Scan 419 МБ (повторное ревью 13.12).
+В витрине сохраняется `src_batch_num` (lineage батча, как у прочих incremental-фактов); батч-сканы опираются на `idx_fct_orders_enriched_batch_num` и `idx_fct_order_items_enriched_batch_num` (post_hook обеих моделей) – без них incremental-батч segments делал полный Seq Scan 419 МБ .
 Как пользоваться: распределение клиентов по сегментам, сравнение сегментов по размеру корзины и reorder rate, фильтр по любимому департаменту; join к `dim_users_current` по `user_id`.
 
 ### Материализованные представления (пересчитываются каждый прогон)
@@ -145,7 +145,7 @@ dbt source freshness --select source:raw                            # batch_num=
 
 **fct_product_popularity** – популярность товаров. Зерно: товар.
 `times_ordered` (сколько раз товар попадал в корзины), `unique_buyers`, `avg_cart_position` (средняя позиция добавления в корзину, округл. 2), `share_of_orders` (доля всех заказов с товаром, 0..1), `popularity_rank` + `aisle_id`/`department_id` и имена полки/департамента (удобные связи и фильтры в DataLens).
-Оптимальность (ревью 13.12): двухэтапная агрегация `(product_id, user_id) -> product_id` по enriched вместо `COUNT(DISTINCT)` с сортировкой 33.8M строк шириной 83 байта; имена присоединяются после агрегации (49k строк). EXPLAIN cost 6.69M → ~2.6M.
+Оптимальность: двухэтапная агрегация `(product_id, user_id) -> product_id` по enriched вместо `COUNT(DISTINCT)` с сортировкой 33.8M строк шириной 83 байта; имена присоединяются после агрегации (49k строк). EXPLAIN cost 6.69M → ~2.6M.
 Как пользоваться: рейтинг продаж, охват аудитории товаром; `share_of_orders` – для диаграмм вклада.
 
 **fct_cart_position_analysis** – позиции товаров в корзине. Зерно: товар.
@@ -164,7 +164,7 @@ dbt source freshness --select source:raw                            # batch_num=
 **fct_product_cooccurrence** – пары товаров, которые покупают вместе, с метриками Association Rules. Зерно: неупорядоченная пара (`product_id_a < product_id_b`), порог поддержки – `var('cooccurrence_min_support')` (по умолчанию 50 совместных заказов), ~600 тыс. пар.
 Колонки: id/имена/полки/департаменты обоих товаров, `co_occurrence_count`, `support` (доля корзин с парой, 0..1), `confidence_a_to_b` / `confidence_b_to_a` (условные вероятности «в корзине с A есть B» и наоборот, 0..1, 6 знаков), `lift` (`support / (support_a * support_b)`; > 1 – товары встречаются вместе чаще, чем при независимости), `rank_by_cooccurrence` (tie-breaker по id пары).
 Как пользоваться: market-basket analysis – «с этим товаром покупают» (фильтр по `product_id_a`/`product_id_b` или департаменту), рекомендации и планирование выкладки. Сортировка по `co_occurrence_count` даёт популярные пары (бананы), сортировка по `lift` – реальные связки товаров.
-Производительность (замеры EXPLAIN на полных данных, ревью 13.12): self-join порождает **~249 млн** промежуточных пар; HashAggregate при `work_mem=64MB` планирует 128 партиций и льёт их во временные файлы. Pre-hook `SET LOCAL work_mem='256MB'` (только транзакция этой модели) снижает партиции до 32; замер REFRESH после рычагов: **16 мин 05 с** против 28 мин 18 с до них (threads=2, gather=2, spill 8.2 GB за прогон). DSM-сегменты parallel-агрегации должны помещаться в `shm_size` контейнера (4gb в compose): при 512MB ловили `ENOSPC resize DSM`. Тег `mv_heavy` выносит модель из per-batch прогона marts-DAG. Префильтр редких товаров квадратичного выигрыша НЕ даёт: 45.2% товаров с cnt<50 дают лишь 1.27% позиций и ~2.5% пар.
+Производительность (замеры EXPLAIN на полных данных): self-join порождает **~249 млн** промежуточных пар; HashAggregate при `work_mem=64MB` планирует 128 партиций и льёт их во временные файлы. Pre-hook `SET LOCAL work_mem='256MB'` (только транзакция этой модели) снижает партиции до 32; замер REFRESH после рычагов: **16 мин 05 с** против 28 мин 18 с до них (threads=2, gather=2, spill 8.2 GB за прогон). DSM-сегменты parallel-агрегации должны помещаться в `shm_size` контейнера (4gb в compose): при 512MB ловили `ENOSPC resize DSM`. Тег `mv_heavy` выносит модель из per-batch прогона marts-DAG. Префильтр редких товаров квадратичного выигрыша НЕ даёт: 45.2% товаров с cnt<50 дают лишь 1.27% позиций и ~2.5% пар.
 
 **fct_user_retention** – матрица удержания пользователей по месяцам. Зерно: (когорта, смещение в месяцах).
 `cohort_month` (месяц первого заказа), `months_since_first`, `active_users`, `orders_count`, `cohort_size`, `retention_rate` (active/cohort, 0..1).

@@ -12,10 +12,10 @@ BI-слой проекта: open-source DataLens поверх витрин `mart
 control-api/data-api 0.2457.0, us 1.39.0, auth 0.27.0, meta-manager 0.52.0,
 temporal 1.27.2, postgres 16-1.3.0).
 
-**Решение 14.12.2026 (владелец): остаёмся на v2.9.0.** Версия «26.10.0» из
+**Версия – v2.9.0, последний open-source релиз.** Версия «26.10.0» из
 changelog datalens.ru – коммерческий Yandex DataLens On-Premises (другой
 дистрибутив: годовая нумерация, лицензия, приватный registry образов).
-Последний open-source релиз `datalens-tech/datalens` – v2.9.0 (18.02.2026),
+Последний open-source релиз `datalens-tech/datalens` – v2.9.0,
 `versions-config.json` в main совпадает с vendored-образами; апгрейд внутри
 open-source невозможен (main == v2.9.0). Документированный Public API 26.10.0
 относится к коммерческой версии; в open-source есть experimental public API
@@ -83,7 +83,7 @@ DataLens интроспектит `pg_catalog`, который читается 
 связывать их общими селекторами по одноимённым полям
 (`department_name`, `user_segment` и т.п.).
 
-Правила моделирования (ревью 14.12):
+Правила моделирования:
 
 - join только **N:1 / 1:1** по уникальным ключам (LEFT) – без fanout строк;
   агрегаты разных уровней (департамент vs полка) **не соединяются**
@@ -110,12 +110,9 @@ DataLens интроспектит `pg_catalog`, который читается 
 | 8 | 3. Клиенты – когортное удержание | `fct_user_retention` | orders_count |
 | 9 | 4. Market Basket Analysis | `fct_product_cooccurrence` | co_occurrence_count |
 
-ID на локальном стенде Rigel (созданы 14.12.2026 **скриптом**): workbook
-`bt021idd8c7it`, connection `p7egmb1m6trq7`; датасеты: `6ovb2ou1m2e8o`,
-`8qxd4uru14t8q`, `2kr7yogrlgi8k`, `k29pg7tqtvyk2`, `8qxebew68hb0q`,
-`q8fyt08z1ryw8`, `ucjzqocwy2xwc`, `sahxom25rlw8a`, `6ovb21cguab4o`.
-На MS-01 ID будут другими – скрипт ищет сущности по именам; структура
-датасетов на обоих стендах идентична (создаётся одним кодом).
+ID сущностей генерируются на каждом стенде автоматически: скрипт ищет и
+создаёт workbook, connection и датасеты **по именам**; структура датасетов
+на всех стендах идентична (создаётся одним кодом).
 
 ## 4. Воспроизведение: `bi/provision_datalens.py`
 
@@ -138,38 +135,37 @@ backend сам интроспектит таблицы и строит result_sc
 set -a; source .env; set +a
 python3 bi/provision_datalens.py
 # другой хост/порт:
-DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens.py
+DATALENS_BASE_URL=http://<datalens-host>:8088 python3 bi/provision_datalens.py
 ```
 
 `--base-url` по умолчанию читает `DATALENS_BASE_URL`, иначе `UI_PORT`
 (дефолт 8088). Пароль `datalens_ro`: env `INSTACART_DATALENS_RO_PASSWORD`
 (дефолт совпадает с `scripts/init.sql`).
 
-Проверено 14.12 на Rigel: повторный запуск – 9×skip + сверка OK; create-путь –
-все 9 датасетов созданы из чистого Python (после удаления старых версий),
-структура идентична спецификации; временные копии для теста удалены.
+Идемпотентность: повторный запуск пропускает существующие сущности по имени
+(9×skip) и сверяет поля/меры/связи/корни; create-путь строит все 9 датасетов
+с нуля из спецификации.
 
 ## 5. Ограничения и особенности версии v2.9.0
 
 1. **Однокорневая модель** (§3) – проектное решение, а не обход бага:
    мульти-рутовые датасеты в v2.9.0 ломают и Preview (`KeyError` в
    `avatar_tree.expand_required_avatar_ids`), и любые запросы вне корня
-   (`UNBOUND_AVATAR`). Код идентичен в main `datalens-backend`. Upstream-issue
-   подготовлен (текст – в сессии 14.12); смежный #363 (403 на превью чарта) –
-   другой класс ошибки (auth), не наш случай.
+   (`UNBOUND_AVATAR`). Код идентичен в main `datalens-backend`.
+   Upstream-issue: [datalens-tech/datalens#438](https://github.com/datalens-tech/datalens/issues/438).
 2. **Транзиентный таймаут charts-engine** (`Promise timed out after 9500 ms`,
    workerpool UI) наблюдался один раз под серией быстрых ретраев; лечится
    повтором запроса. На idle-стенде не воспроизводится.
 3. **Видимость метаданных чужих схем** в `getSources` – см. §2 (не утечка
    данных, читать нельзя).
 
-## 6. Верификация 14.12.2026 (Rigel, полные данные 33.8M)
+## 6. Инварианты верификации (полные данные)
 
 - `datalens_ro`: SELECT 18/18 объектов mart (вкл. 9 MV), `control.v_dq_summary`
   читается; `raw.orders` и `CREATE TABLE mart.*` – permission denied.
 - Check connection: HTTP 200.
 - **Preview всех 9 датасетов – данные без ошибок** (однокорневые деревья).
-- **Чарты по всем joined-деревьям** (мастер, реальные запросы data-api):
+- **Чарты по всем joined-деревьям** (реальные запросы data-api):
   - Товары: `product_name × reorder_count + first_position_count` – все
     3 аватара (pop⟕reo⟕cart) в одном запросе, рендер;
   - История: `user_segment × items_count` (history⟕segments) – рендер,
@@ -179,11 +175,10 @@ DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens.py
   `SUM(times_ordered)` департаментов = 33 819 106 (без join-умножения);
   popularity alone = joined = 33 819 106; dim_users alone = joined =
   3 346 083; history alone = joined = 33 819 106.
-- Локально достроены 3 отсутствовавшие витрины (`dim_aisles`, `dim_departments`,
-  `fct_aisle_summary` – след прерванного full-refresh 13.12):
-  `dbt build --select ...` PASS=19/19, MV за 174 с.
+- Полнота витрин: все 18 моделей mart собраны dbt; отсутствующие витрины
+  ловятся fail-fast скрипта provisioning на этапе `getSources`.
 
-## 7. Чеклист деплоя на MS-01 (после merge PR)
+## 7. Чеклист деплоя на Algol (после merge PR)
 
 1. `git pull --ff-only` в `/opt/instacart-dwh`.
 2. Идемпотентно применить `scripts/init.sql` к БД `instacart` (роль
@@ -200,7 +195,7 @@ DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens.py
    Скрипт создаст workbook/connection/9 датасетов (`dwh-postgres:5432`
    резолвится внутри сети compose; `AUTH_ADMIN_PASSWORD` и
    `INSTACART_DATALENS_RO_PASSWORD` берутся из env).
-6. UI `http://192.168.10.109:8088`: вход admin, Check connection, Preview
+6. UI `http://<datalens-host>:8088`: вход admin, Check connection, Preview
    каждого датасета и по одному чарту на joined-датасет (Товары/История/Профиль).
 7. Дашборд и чарты: `python3 bi/provision_datalens_dashboards.py`
    (21 чарт + дашборд «Instacart DWH – Аналитика», идемпотентно по именам;
@@ -209,7 +204,9 @@ DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens.py
 8. Экспорт workbook: `python3 bi/export_datalens_workbook.py`
    (артефакт `bi/exports/instacart-dwh-workbook.json`; пароль подключения
    в экспортированном JSON замаскирован backend'ом – `******`).
-9. `combine-*` не трогать; prune запрещён (ограничение безопасности стенда).
+9. На совмещённом хосте compose-команды выполнять строго с `-f <путь к
+   project>/infrastructure/docker-compose.yaml`; `docker system/volume/network
+   prune` не выполнять (затрагивает соседние проекты).
 
 ## 8. Дашборд «Instacart DWH – Аналитика»
 
@@ -267,7 +264,7 @@ DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens.py
 - **Сетка дашборда – 36 колонок** (defaults gravity-ui/dashkit: cols=36,
   rowHeight≈18 px), не 12; layout в спецификации задан в этих единицах.
 
-Верификация 15–16.12.2026 (Rigel, полные данные): рендер всех 4 вкладок без
+Инварианты верификации дашборда (полные данные): рендер всех 4 вкладок без
 ошибок; KPI и фильтрованные значения сверены с SQL напрямую (например,
 выходные заказы 816 695; январь-2025 × выходные = 5 907); фильтры селекторов
 пушатся в SQL; топ-20 бары рендерят ровно 20 категорий; ignore-связь
@@ -286,14 +283,15 @@ rank-фильтра показывает честный топ внутри вы
   делает fail-fast при обнаружении секретов в экспорте. ID сущностей в
   экспорте – локального стенда; воспроизведение на другом стенде –
   скриптами provisioning по именам (§4, §8), не импортом экспорта.
-- **Скриншоты вкладок** (полные данные, тёмная тема): `docs/images/`
+- **Скриншоты вкладок** (полные данные, тёмная тема; сняты на рабочем стенде
+  после финального полного прогона): `docs/images/`
   - `datalens_tab1_executive_overview.png` (1920×1480 – все 24 часа heatmap)
   - `datalens_tab2_assortment.png` (1760×2160)
   - `datalens_tab3_customers_retention.png` (1760×2160)
-  - `datalens_tab4_market_basket.png` (1760×2100)
+  - `datalens_tab4_market_basket.png` (1760×2160)
 - Регенерация: `python3 bi/export_datalens_workbook.py` (экспорт);
   скриншоты снимаются в браузере с высоким viewport вместо fullPage
-  (склейка fullPage в IAB ломается на длинных дашбордах). Тема UI v2.9.0
+  (склейка fullPage в браузере ломается на длинных дашбордах). Тема UI v2.9.0
   следует системной `prefers-color-scheme` (переключателя в настройках
   нет); скриншоты сняты в тёмной теме стенда.
 

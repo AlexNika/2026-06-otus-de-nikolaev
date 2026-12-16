@@ -18,7 +18,7 @@
 -- идёт 1:1 по order_id между двумя батч-ограниченными наборами. Прежний
 -- предикат op.src_batch_num в ON не использовал batch-индекс (план шёл по
 -- idx_fct_order_items_order_id + Filter) и искажал оценку строк в 10 раз
--- из-за предположения независимости order_id и src_batch_num (ревью 13.12).
+-- из-за предположения независимости order_id и src_batch_num.
 WITH items_agg AS (
     SELECT
         order_id,

@@ -15,7 +15,7 @@ getWorkbookExportResult. Результат data.export сохраняется �
   set -a; source .env; set +a
   python3 bi/export_datalens_workbook.py
   # другой хост/порт и путь:
-  DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/export_datalens_workbook.py \
+  DATALENS_BASE_URL=http://<datalens-host>:8088 python3 bi/export_datalens_workbook.py \
       --output bi/exports/instacart-dwh-workbook.json
 
 Перед сохранением проверяется отсутствие секретов: структурно — пароль

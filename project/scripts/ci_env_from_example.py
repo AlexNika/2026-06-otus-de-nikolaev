@@ -1,7 +1,7 @@
 """Генерация тестового .env из .env.example для compose-валидации в CI.
 
 Заполняются ТОЛЬКО переменные, которые интерполирует сам docker compose
-при разборе манифестов (ревью 16.12, P2#4):
+при разборе манифестов:
 - обязательные `${VAR:?...}` (FERNET_KEY, AIRFLOW__API_AUTH__JWT_SECRET) —
   без них `compose config` падает;
 - численные поля YAML: `user: "${AIRFLOW_UID}:${AIRFLOW_GID}"` и

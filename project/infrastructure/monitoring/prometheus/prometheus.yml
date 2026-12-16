@@ -5,13 +5,13 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
-# Правила алертинга: 3 категории — pipeline / dq / availability.
+# Правила алертинга: 3 категории – pipeline / dq / availability.
 rule_files:
   - /etc/prometheus/rules/*.yml
 
 # Отправка алертов в Alertmanager (сервис alertmanager, профиль monitoring).
 # Если Alertmanager недоступен, правила всё равно оцениваются, а firing-алерты
-# видны через метрику ALERTS (дашборд Grafana Alerts) — pipeline не ломается.
+# видны через метрику ALERTS (дашборд Grafana Alerts) – pipeline не ломается.
 alerting:
   alertmanagers:
     - static_configs:
@@ -48,9 +48,9 @@ scrape_configs:
       - targets: ["statsd-exporter:9102"]
 
   # CPU/RAM контейнеров Docker; порт 8080 только внутри сети compose.
-  # keep только контейнеры проекта: на MS-01 рядом живут combine-* —
-  # их серии не должны копиться в TSDB (фильтр на скрейпе, а не только в Grafana).
-  # /? — на части версий Docker/containerd name приходит с ведущим слэшем.
+  # keep только контейнеры проекта: на совмещённом хосте серии соседних проектов
+  # не должны копиться в TSDB (фильтр на скрейпе, а не только в Grafana).
+  # /? – на части версий Docker/containerd name приходит с ведущим слэшем.
   - job_name: cadvisor
     static_configs:
       - targets: ["cadvisor:8080"]

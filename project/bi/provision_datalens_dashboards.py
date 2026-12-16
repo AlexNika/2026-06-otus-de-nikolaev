@@ -41,7 +41,7 @@ DataLensClient из provision_datalens.py).
   set -a; source .env; set +a
   python3 bi/provision_datalens_dashboards.py
   # другой хост/порт:
-  DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens_dashboards.py
+  DATALENS_BASE_URL=http://<datalens-host>:8088 python3 bi/provision_datalens_dashboards.py
 
 Идемпотентность: чарты/дашборд ищутся по имени в workbook и пропускаются.
 --recreate удаляет существующие сущности с именами из спецификации

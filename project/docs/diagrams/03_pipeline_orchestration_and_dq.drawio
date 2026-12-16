@@ -1,0 +1,112 @@
+<mxfile host="app.diagrams.net" version="24.7.8">
+  <diagram id="Pipeline and DQ" name="Pipeline and DQ">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1760" pageHeight="1240" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+<mxCell id="title" value="Оркестрация, контракты между DAG-ами и контур Data Quality" style="text;html=1;fontSize=18;fontStyle=1;align=left;" vertex="1" parent="1"><mxGeometry x="40" y="20" width="1100" height="30" as="geometry"/></mxCell>
+<mxCell id="orch" value="instacart_orchestrator_v2 – ручной запуск, params: batch_num (0..29), start_from (batch_load | transform | dds | marts)
+TriggerDagRunOperator: wait_for_completion=True, deferrable=True, fail_when_dag_is_paused=True; per-stage таймауты 1/2/2/9 ч
+Аудит log_orchestrator_result (ALL_DONE): этапы без XCom = failed; обрыв таймаута НЕ останавливает дочерний DagRun" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F0F6FF;strokeColor=#6c8ebf;fontSize=12;align=left;spacingLeft=10;verticalAlign=middle;" vertex="1" parent="1"><mxGeometry x="40" y="70" width="1680" height="90" as="geometry"/></mxCell>
+<mxCell id="s1" value="1. instacart_batch_load_v2" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=none;strokeColor=#666666;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="40" y="200" width="400" height="330" as="geometry"/></mxCell>
+<mxCell id="s1a" value="Справочники: skip если все 3 таблицы непусты,
+иначе TRUNCATE + COPY (одна транзакция)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="s1"><mxGeometry x="20" y="40" width="360" height="55" as="geometry"/></mxCell>
+<mxCell id="s1b" value="Батч N: S3 download + подготовка CSV ДО транзакции;
+DELETE WHERE _batch_num=N + COPY x2
++ INSERT raw.load_log – один commit" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="s1"><mxGeometry x="20" y="110" width="360" height="70" as="geometry"/></mxCell>
+<mxCell id="s1c" value="DQ: count(*) после COPY vs CSV,
+непустота справочников, запись журнала" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="s1"><mxGeometry x="20" y="195" width="360" height="50" as="geometry"/></mxCell>
+<mxCell id="s1d" value="publish_batch_contract → Variable
+instacart_last_batch (last-write-wins,
+НЕ источник правды)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="s1"><mxGeometry x="20" y="260" width="360" height="55" as="geometry"/></mxCell>
+<mxCell id="s2" value="2. instacart_transform_v2" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=none;strokeColor=#666666;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="470" y="200" width="400" height="330" as="geometry"/></mxCell>
+<mxCell id="s2a" value="Контракт: raw.load_log success для батча N
++ сверка с Variable (loaded_at)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="s2"><mxGeometry x="20" y="40" width="360" height="55" as="geometry"/></mxCell>
+<mxCell id="s2b" value="DQ-гейт check_source_freshness:
+dbt source freshness побатчево
+(warn 24 ч / error 48 ч по _load_dt;
+error блокирует staging)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="s2"><mxGeometry x="20" y="110" width="360" height="80" as="geometry"/></mxCell>
+<mxCell id="s2c" value="dbt run staging + dbt test
+(staging + source:* тесты,
+--exclude tag:mart)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="s2"><mxGeometry x="20" y="205" width="360" height="55" as="geometry"/></mxCell>
+<mxCell id="s2d" value="Аудит log_dbt_result (ALL_DONE)
+→ control.dbt_runs + DQ-история" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="s2"><mxGeometry x="20" y="270" width="360" height="45" as="geometry"/></mxCell>
+<mxCell id="s3" value="3. instacart_dds_transform_v2" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=none;strokeColor=#666666;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="900" y="200" width="400" height="330" as="geometry"/></mxCell>
+<mxCell id="s3a" value="Контракт: raw.load_log +
+last transform-прогон в control.dbt_runs
+(env DDS_UPSTREAM_DAG_IDS)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="s3"><mxGeometry x="20" y="40" width="360" height="60" as="geometry"/></mxCell>
+<mxCell id="s3b" value="dbt run staging+dds:
+incremental delete+insert по батчу,
+dim_users SCD2 (IS DISTINCT FROM,
+валидность версий по датам заказов)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="s3"><mxGeometry x="20" y="115" width="360" height="75" as="geometry"/></mxCell>
+<mxCell id="s3c" value="dbt test dds (--exclude tag:mart):
+инварианты SCD2, FK, диапазоны,
+бизнес-правила raw" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="s3"><mxGeometry x="20" y="205" width="360" height="55" as="geometry"/></mxCell>
+<mxCell id="s3d" value="Аудит log_dbt_result (ALL_DONE)
+→ control.dbt_runs + DQ-история" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="s3"><mxGeometry x="20" y="270" width="360" height="45" as="geometry"/></mxCell>
+<mxCell id="s4" value="4. instacart_marts_transform_v2" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=none;strokeColor=#666666;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="1330" y="200" width="390" height="330" as="geometry"/></mxCell>
+<mxCell id="s4a" value="Контракт: raw.load_log +
+last dds-прогон в control.dbt_runs
+(env MARTS_UPSTREAM_DAG_IDS)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="s4"><mxGeometry x="20" y="40" width="350" height="60" as="geometry"/></mxCell>
+<mxCell id="s4b" value="per-batch: dbt run/test tag:mart
+--exclude tag:mv_heavy
+(тяжёлые кросс-батчевые MV –
+только nightly / full_refresh)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="s4"><mxGeometry x="20" y="115" width="350" height="75" as="geometry"/></mxCell>
+<mxCell id="s4c" value="full_refresh=true: все 18 моделей
++ все mart-тесты (REFRESH MV
+с новым SQL, dbt-core #8862)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="s4"><mxGeometry x="20" y="205" width="350" height="55" as="geometry"/></mxCell>
+<mxCell id="s4d" value="Аудит log_dbt_result (ALL_DONE)
+→ control.dbt_runs + DQ-история" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="s4"><mxGeometry x="20" y="270" width="350" height="45" as="geometry"/></mxCell>
+<mxCell id="e12" value="успех" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="s1" target="s2"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
+<mxCell id="e23" value="успех" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="s2" target="s3"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
+<mxCell id="e34" value="успех" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;strokeColor=#333333;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="s3" target="s4"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
+<mxCell id="contracts" value="Контракты и артефакты (источники правды)" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=none;strokeColor=#666666;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="40" y="580" width="1680" height="200" as="geometry"/></mxCell>
+<mxCell id="loadlog" value="raw.load_log
+operation / status / batch_num,
+rows_loaded, duration_seconds
+SUCCESS-строка = батч подтверждён" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="contracts"><mxGeometry x="20" y="40" width="380" height="90" as="geometry"/></mxCell>
+<mxCell id="var" value="Airflow Variable
+instacart_last_batch
+подсказка о последнем батче;
+сверяется с load_log" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="contracts"><mxGeometry x="430" y="40" width="380" height="90" as="geometry"/></mxCell>
+<mxCell id="dbtruns" value="control.dbt_runs
+аудит каждого DAG-прогона:
+status, batch_num, command,
+message, duration" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="contracts"><mxGeometry x="840" y="40" width="380" height="90" as="geometry"/></mxCell>
+<mxCell id="dqres" value="control.dq_test_results
+история каждого dbt-теста:
+layer, status, failures, run_id
++ v_dq_summary / v_dq_latest_failures" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="contracts"><mxGeometry x="1250" y="40" width="400" height="90" as="geometry"/></mxCell>
+<mxCell id="c_note" value="Каждый downstream-DAG проверяет upstream по фактическим таблицам (не по Variable). Аудит-задача ALL_DONE пишет результат даже при падении этапа; fail_if_audit_failed переводит DagRun в failed (Airflow 3: статус DagRun определяется leaf-задачами)." style="shape=note;whiteSpace=wrap;html=1;backgroundOutline=1;darkOpacity=0.05;fillColor=#FFF9E6;strokeColor=#d6b656;fontSize=11;align=left;spacingLeft=8;" vertex="1" parent="contracts"><mxGeometry x="20" y="145" width="1630" height="40" as="geometry"/></mxCell>
+<mxCell id="e_s1_log" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="s1b" target="loadlog"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
+<mxCell id="e_s1_var" value="publish" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="s1d" target="var"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
+<mxCell id="e_s2_runs" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.3;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="s2d" target="dbtruns"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
+<mxCell id="e_s3_runs" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="s3d" target="dbtruns"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
+<mxCell id="e_s4_runs" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.7;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="s4d" target="dbtruns"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
+<mxCell id="e_s4_dq" value="run_results.json → _shared/dq.py" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;fontSize=11;dashed=1;strokeColor=#666666;exitX=0.8;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="s4d" target="dqres"><mxGeometry relative="1" as="geometry"></mxGeometry></mxCell>
+<mxCell id="dq" value="Контур Data Quality (сквозной)" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=none;strokeColor=#666666;fontSize=13;fontStyle=1;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="40" y="820" width="1680" height="330" as="geometry"/></mxCell>
+<mxCell id="dq1" value="1. Загрузка (raw)
+атомарность транзакции,
+count-сверка с CSV,
+непустота справочников" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="dq"><mxGeometry x="20" y="40" width="380" height="90" as="geometry"/></mxCell>
+<mxCell id="dq2" value="2. Свежесть (staging-гейт)
+dbt source freshness побатчево:
+warn 24 ч / error 48 ч;
+протухший батч не маскируется свежим" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="dq"><mxGeometry x="430" y="40" width="380" height="90" as="geometry"/></mxCell>
+<mxCell id="dq3" value="3. dbt-тесты (~282)
+generic: unique / not_null / FK /
+accepted_values / диапазоны;
+сингулярные: бизнес-правила и reconciliation" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="dq"><mxGeometry x="840" y="40" width="380" height="90" as="geometry"/></mxCell>
+<mxCell id="dq4" value="4. Персистенция и наблюдаемость
+control.dq_test_results (идемпотентно
+по dag_id+run_id), v_dq_summary →
+Grafana / алерты DqTestFailed" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="dq"><mxGeometry x="1250" y="40" width="400" height="90" as="geometry"/></mxCell>
+<mxCell id="dq5" value="Бизнес-инварианты (сингулярные тесты): days_since_prior_order NULL только при order_number=1 (0..30 иначе); нет «пустых» заказов;
+reconciliation raw→staging→dds→mart (orders и order_products); глобальный reorder rate 0..1; когорты retention (cohort_size&gt;0, active&lt;=cohort);
+тождество lift = confidence_a×confidence_b/support в замкнутой форме; SCD2: одна current-версия, непересекающиеся интервалы" style="shape=note;whiteSpace=wrap;html=1;backgroundOutline=1;darkOpacity=0.05;fillColor=#FFF9E6;strokeColor=#d6b656;fontSize=11;align=left;spacingLeft=8;" vertex="1" parent="dq"><mxGeometry x="20" y="155" width="1630" height="75" as="geometry"/></mxCell>
+<mxCell id="dq6" value="Профилирование: ydata-profiling (data/profile_data.py) – 7 HTML-отчётов в docs/data_profiles/ + эталонные карточки docs/data_cards.md;
+демо SCD2: scripts/demo_scd2.sh – управляемое закрытие версии «опоздавшим» заказом (docs/scd2_demo.md)" style="shape=note;whiteSpace=wrap;html=1;backgroundOutline=1;darkOpacity=0.05;fillColor=#FFF9E6;strokeColor=#d6b656;fontSize=11;align=left;spacingLeft=8;" vertex="1" parent="dq"><mxGeometry x="20" y="245" width="1630" height="55" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
