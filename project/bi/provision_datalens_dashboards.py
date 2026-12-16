@@ -927,7 +927,8 @@ def provision(client: DataLensClient, args: argparse.Namespace) -> int:
     if len(tabs) != len(TABS):
         print(f"  [FAIL] вкладок {len(tabs)}, ожидалось {len(TABS)}")
         return 1
-    for tab, spec in zip(tabs, TABS):
+    # Длины равны по guard'у выше — strict=True страхует от расхождения.
+    for tab, spec in zip(tabs, TABS, strict=True):
         n_widgets = sum(1 for i in tab["items"] if i["type"] == "widget")
         n_sel = sum(len(i["data"]["group"]) for i in tab["items"]
                     if i["type"] == "group_control")

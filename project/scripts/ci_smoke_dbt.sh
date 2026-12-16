@@ -21,7 +21,9 @@ PSQL="psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=terse -q"
 # CI_DBT_PROFILES_DIR — override для локальной отладки против проброшенного порта
 # (в CI используется штатный dbt/profiles.yml + hosts-alias).
 DBT_DIRS="--project-dir dbt/instacart_dwh --profiles-dir ${CI_DBT_PROFILES_DIR:-dbt}"
-SMOKE_VARS='"cooccurrence_min_support": 2, "segment_champions_min_orders": 4, "segment_champions_min_reorder_rate": 0.5, "segment_loyal_min_orders": 3, "segment_loyal_min_reorder_rate": 0.4, "segment_regular_min_orders": 2'
+# order_anchor_date фиксируется явно (как в demo_scd2.sh): assert-ы SCD2
+# завязаны на якорь 2026-01-15 и не должны зависеть от дефолта dbt_project.yml.
+SMOKE_VARS='"order_anchor_date": "2026-01-15", "cooccurrence_min_support": 2, "segment_champions_min_orders": 4, "segment_champions_min_reorder_rate": 0.5, "segment_loyal_min_orders": 3, "segment_loyal_min_reorder_rate": 0.4, "segment_regular_min_orders": 2'
 
 fail() { echo "FAIL: $1"; exit 1; }
 
@@ -56,11 +58,17 @@ dbt build $DBT_DIRS --vars "{\"batch_num\": 0, $SMOKE_VARS}"
 V30=$($PSQL -d "$PGDATABASE" -tAc "SELECT count(*) FROM dds.dim_users WHERE user_id = 30" | tr -d '[:space:]')
 [ "$V30" = "2" ] || fail "SCD2: у пользователя 30 ожидалось 2 версии, получено $V30"
 CLOSED=$($PSQL -d "$PGDATABASE" -tAc \
-    "SELECT count(*) FROM dds.dim_users WHERE user_id = 30 AND current_flag = false AND valid_to = DATE '2026-01-15' AND total_orders = 4" | tr -d '[:space:]')
-[ "$CLOSED" = "1" ] || fail "SCD2: закрытая v1 (valid_to=2026-01-15, total_orders=4) не найдена"
+    "SELECT count(*) FROM dds.dim_users WHERE user_id = 30 AND current_flag = false AND valid_to = DATE '2026-01-15' AND total_orders = 4 AND total_order_items = 10" | tr -d '[:space:]')
+[ "$CLOSED" = "1" ] || fail "SCD2: закрытая v1 (valid_to=2026-01-15, total_orders=4, total_order_items=10) не найдена"
 CURRENT=$($PSQL -d "$PGDATABASE" -tAc \
-    "SELECT count(*) FROM dds.dim_users WHERE user_id = 30 AND current_flag = true AND valid_to IS NULL AND valid_from = DATE '2026-01-15' AND total_orders = 5" | tr -d '[:space:]')
-[ "$CURRENT" = "1" ] || fail "SCD2: текущая v2 (valid_from=2026-01-15, total_orders=5) не найдена"
+    "SELECT count(*) FROM dds.dim_users WHERE user_id = 30 AND current_flag = true AND valid_to IS NULL AND valid_from = DATE '2026-01-15' AND total_orders = 5 AND total_order_items = 12" | tr -d '[:space:]')
+[ "$CURRENT" = "1" ] || fail "SCD2: текущая v2 (valid_from=2026-01-15, total_orders=5, total_order_items=12) не найдена"
+
+# Идемпотентность SCD2: повторный прогон dim_users без изменений в данных
+# не создаёт v3 (как этап 3 в scripts/demo_scd2.sh).
+dbt run $DBT_DIRS --select dim_users --vars "{\"batch_num\": 0, $SMOKE_VARS}"
+V30_AGAIN=$($PSQL -d "$PGDATABASE" -tAc "SELECT count(*) FROM dds.dim_users WHERE user_id = 30" | tr -d '[:space:]')
+[ "$V30_AGAIN" = "2" ] || fail "SCD2: повторный прогон создал лишние версии (получено $V30_AGAIN, ожидалось 2)"
 
 # Контроль: неизменившийся пользователь 60 — одна версия; BI видит 1 строку на пользователя.
 V60=$($PSQL -d "$PGDATABASE" -tAc "SELECT count(*) FROM dds.dim_users WHERE user_id = 60" | tr -d '[:space:]')
@@ -71,4 +79,4 @@ BI_DUP=$($PSQL -d "$PGDATABASE" -tAc \
 BI30=$($PSQL -d "$PGDATABASE" -tAc "SELECT total_orders FROM mart.dim_users WHERE user_id = 30" | tr -d '[:space:]')
 [ "$BI30" = "5" ] || fail "mart.dim_users: у пользователя 30 ожидалось total_orders=5, получено $BI30"
 
-echo "CI SMOKE OK: DDL, freshness-гейт, full-refresh, incremental батча 1, full-refresh mart, 4 сегмента и SCD2 (закрытие v1 + текущая v2) прошли на мини-фикстуре"
+echo "CI SMOKE OK: DDL, freshness-гейт, full-refresh, incremental батча 1, full-refresh mart, 4 сегмента, SCD2 (закрытие v1 + текущая v2) и идемпотентность повторного прогона dim_users прошли на мини-фикстуре"

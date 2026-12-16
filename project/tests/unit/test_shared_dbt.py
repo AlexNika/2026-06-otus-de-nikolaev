@@ -149,7 +149,8 @@ class TestRunDbt:
         with pytest.raises(FileNotFoundError, match='DBT project directory not found'):
             dbt_mod.run_dbt('run', 'staging', {})
 
-    def test_empty_selector_with_require_raises(self, run_dbt_env):
+    @pytest.mark.usefixtures('run_dbt_env')
+    def test_empty_selector_with_require_raises(self):
         with pytest.raises(ValueError, match='selector is empty'):
             dbt_mod.run_dbt('run', '   ', {}, require_selector=True)
 
@@ -170,7 +171,8 @@ class TestRunDbt:
         assert kwargs['target_subdir'] == 'target/d'
         assert kwargs['min_mtime'] > 0
 
-    def test_dq_persistence_failure_is_best_effort(self, run_dbt_env):
+    @pytest.mark.usefixtures('run_dbt_env')
+    def test_dq_persistence_failure_is_best_effort(self):
         with patch.object(dbt_mod, 'persist_dq_results', side_effect=Exception('db down')):
             result = dbt_mod.run_dbt(
                 'test', 'staging', {},

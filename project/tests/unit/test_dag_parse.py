@@ -43,7 +43,9 @@ def test_no_import_errors(dagbag):
 
 
 def test_all_v2_dags_present(dagbag):
-    assert EXPECTED_DAG_IDS <= set(dagbag.dags)
+    # Строгое равенство (контракт AGENTS.md: активны только *_v2) —
+    # случайно появившийся лишний/архивный DAG тоже должен падать.
+    assert set(dagbag.dags) == EXPECTED_DAG_IDS
 
 
 def test_dags_have_tasks_and_no_schedule(dagbag):
@@ -76,6 +78,8 @@ def test_audit_task_runs_always(dagbag):
     ):
         log_task = dagbag.dags[dag_id].get_task('log_dbt_result')
         assert log_task.trigger_rule == TriggerRule.ALL_DONE
+    orchestrator_log = dagbag.dags['instacart_orchestrator_v2'].get_task('log_orchestrator_result')
+    assert orchestrator_log.trigger_rule == TriggerRule.ALL_DONE
 
 
 def test_orchestrator_stages(dagbag):

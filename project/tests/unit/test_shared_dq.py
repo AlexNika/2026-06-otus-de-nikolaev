@@ -1,12 +1,13 @@
 """Unit-тесты _shared/dq.py (TODO 5.1): парсинг артефактов dbt и персистенция.
 
-Артефакты run_results.json/manifest.json synthesизируются в tmp_path;
+Артефакты run_results.json/manifest.json синтезируются в tmp_path;
 PostgresHook мокируется (реальная запись покрыта smoke-контуром TODO 5.2).
 """
 
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import datetime, timedelta, UTC
 from unittest.mock import MagicMock
@@ -189,9 +190,33 @@ class TestParseRunResults:
         # В стандартном target артефактов нет — per-DAG каталог изолирован.
         assert dq.parse_run_results(str(tmp_path), default_layer='staging') == []
 
+    def test_stale_by_mtime_fallback(self, tmp_path):
+        # generated_at отсутствует → fallback на mtime (допуск 1 с).
+        _write_artifacts(
+            tmp_path / 'target',
+            results=[_result('test.proj.t')],
+            nodes={'test.proj.t': {'name': 't', 'tags': [], 'depends_on': {'nodes': []}}},
+        )
+        old = time.time() - 3600
+        os.utime(tmp_path / 'target' / 'run_results.json', (old, old))
+        assert dq.parse_run_results(str(tmp_path), default_layer='staging', min_mtime=time.time()) == []
+
+    def test_invalid_generated_at_falls_back_to_mtime(self, tmp_path):
+        # Невалидный generated_at → warning и fallback на mtime;
+        # файл только что записан (свежий) → результаты не stale.
+        _write_artifacts(
+            tmp_path / 'target',
+            results=[_result('test.proj.t')],
+            nodes={'test.proj.t': {'name': 't', 'tags': [], 'depends_on': {'nodes': []}}},
+            generated_at='not-a-timestamp',
+        )
+        rows = dq.parse_run_results(str(tmp_path), default_layer='staging', min_mtime=time.time() - 60)
+        assert len(rows) == 1
+
 
 class TestPersistDqResults:
-    def _hook_with_conn(self):
+    @staticmethod
+    def _hook_with_conn():
         hook = MagicMock()
         conn = MagicMock()
         cursor = MagicMock()

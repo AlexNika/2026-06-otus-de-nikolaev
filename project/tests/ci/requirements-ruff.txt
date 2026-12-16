@@ -1,0 +1,3 @@
+# ruff для CI-job python-lint (TODO 5.1): отдельный лёгкий requirements —
+# job не должен тянуть dbt/sqlfluff ради одного ruff (ревью 16.12, P2#1).
+ruff==0.17.7

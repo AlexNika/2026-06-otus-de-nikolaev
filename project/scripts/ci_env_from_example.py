@@ -1,10 +1,18 @@
 """Генерация тестового .env из .env.example для compose-валидации в CI (TODO 5.1).
 
-docker compose config требует непустые значения для переменных с синтаксисом
-`${VAR:?...}` (FERNET_KEY, AIRFLOW__API_AUTH__JWT_SECRET). Скрипт заполняет
-пустые значения .env.example детерминированными dummy-значениями и пишет
-project/.env. Секреты не используются — файл нужен только для проверки
-синтаксиса compose-манифестов, не для запуска стека.
+Заполняются ТОЛЬКО переменные, которые интерполирует сам docker compose
+при разборе манифестов (ревью 16.12, P2#4):
+- обязательные `${VAR:?...}` (FERNET_KEY, AIRFLOW__API_AUTH__JWT_SECRET) —
+  без них `compose config` падает;
+- численные поля YAML: `user: "${AIRFLOW_UID}:${AIRFLOW_GID}"` и
+  `ports: "${VAR_PORT:-...}:..."` — строковый dummy сломал бы hostPort/user.
+
+Остальные пустые значения остаются пустыми (`KEY=`): это runtime-переменные
+контейнеров (таймауты, селекторы, интервалы), для `compose config --quiet`
+они не важны, а подстановка строковых dummy в численные runtime-env была бы
+тихой миной при случайном переиспользовании файла. Секреты не используются —
+файл нужен только для проверки синтаксиса compose-манифестов, не для запуска
+стека.
 
 Безопасность: существующий .env НЕ перезаписывается (защита локального
 окружения разработчика); в CI .env отсутствует (gitignored).
@@ -26,22 +34,20 @@ TARGET = PROJECT_ROOT / '.env'
 # значение, начинающееся с '#', считается незаполненным.
 _ENV_LINE = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$')
 
-# Детерминированные dummy-значения: численные env compose интерполирует
-# в user/порты/таймауты — строки вида 'ci_dummy' там недопустимы.
-_DUMMY_OVERRIDES = {
+# Обязательные `${VAR:?...}` в docker-compose-airflow.yaml.
+_REQUIRED_KEYS = {'FERNET_KEY', 'AIRFLOW__API_AUTH__JWT_SECRET'}
+# Численные интерполяции compose (user:, ports:). Порты с дефолтами
+# `${VAR:-port}` нельзя заполнять строкой — она переопределит дефолт.
+_NUMERIC_OVERRIDES = {
     'AIRFLOW_UID': '50000',
     'AIRFLOW_GID': '0',
-    'NUM_BATCHES': '30',
-    'DBT_THREADS': '2',
     'GRAFANA_PORT': '3000',
     'PROMETHEUS_PORT': '9090',
     'ALERTMANAGER_PORT': '9093',
     'JAVA_APP_PORT': '8181',
 }
-_DUMMY_DEFAULT = 'ci_dummy_value'
-# Порты с дефолтами `${VAR:-port}` в compose: пустое значение из .env.example
-# нельзя заполнять строкой — она переопределит дефолт и сломает hostPort.
 _DUMMY_PORT = '18080'
+_DUMMY_SECRET = 'ci_dummy_value'
 
 
 def main() -> int:
@@ -54,7 +60,7 @@ def main() -> int:
 
     lines: list[str] = [
         '# АВТОМАТИЧЕСКИ СГЕНЕРИРОВАН для compose-валидации CI (scripts/ci_env_from_example.py).',
-        '# Dummy-значения, НЕ для запуска стека.',
+        '# Заполнены только интерполируемые compose переменные; НЕ для запуска стека.',
     ]
     for raw_line in EXAMPLE.read_text(encoding='utf-8').splitlines():
         match = _ENV_LINE.match(raw_line)
@@ -64,13 +70,14 @@ def main() -> int:
         key, value = match.groups()
         stripped = value.strip()
         if not stripped or stripped.startswith('#'):
-            if key in _DUMMY_OVERRIDES:
-                dummy = _DUMMY_OVERRIDES[key]
+            if key in _NUMERIC_OVERRIDES:
+                lines.append(f'{key}={_NUMERIC_OVERRIDES[key]}')
             elif key.endswith('_PORT'):
-                dummy = _DUMMY_PORT
+                lines.append(f'{key}={_DUMMY_PORT}')
+            elif key in _REQUIRED_KEYS:
+                lines.append(f'{key}={_DUMMY_SECRET}')
             else:
-                dummy = _DUMMY_DEFAULT
-            lines.append(f'{key}={dummy}')
+                lines.append(f'{key}=')  # runtime-env: для config не важен
         else:
             lines.append(raw_line)
 

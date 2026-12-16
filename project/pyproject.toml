@@ -1,7 +1,7 @@
 # Конфигурация инструментов CI (TODO 5.1): ruff (Python lint) и pytest.
 # Упаковка проекта не предполагается — только секции [tool.*].
 # Запуск из project/:
-#   ruff check airflow/dags airflow/plugins data tests/unit
+#   ruff check airflow/dags airflow/plugins data scripts bi tests/unit
 #   pytest
 
 [tool.ruff]
