@@ -1,16 +1,16 @@
 {{ config(tags=['mart']) }}
 
--- Reconciliation числа строк по слоям raw -> staging -> dds -> mart (TODO 2.3):
+-- Reconciliation числа строк по слоям raw -> staging -> dds -> mart:
 -- трансформации не должны терять и дублировать строки. Цепочки orders и
 -- order_products проверяются независимо. При batch_num >= 0 сверка побатчевая
 -- (инкрементальный срез; сканы по idx_raw_*_batch / idx_*_batch_num),
--- batch_num = -1 — сверка целых слоёв.
+-- batch_num = -1 – сверка целых слоёв.
 -- Тег mart обязателен: тест кросс-слойный (ref на staging/dds/mart + source raw),
 -- поэтому исключается из селекторов transform/dds DAG-ов (--exclude tag:mart)
 -- и выполняется только в marts-DAG после сборки витрин.
 -- Производительность (EXPLAIN на полной БД, ревью 14.12): 7 из 8 подзапросов
 -- идут по батч-индексам; staging.stg_orders ожидаемо сканирует raw.orders целиком
--- (~3.35M строк, ~0.5 с на MS-01) — PostgreSQL не проталкивает батч-фильтр
+-- (~3.35M строк, ~0.5 с на MS-01) – PostgreSQL не проталкивает батч-фильтр
 -- сквозь оконную функцию stg_orders; это осознанно приемлемо.
 {% set batch_num = var('batch_num', -1) | int %}
 {% if batch_num >= 0 %}

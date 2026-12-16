@@ -1,5 +1,5 @@
 """
-Профилирование данных Instacart DWH (ydata-profiling) — TODO 2.5.
+Профилирование данных Instacart DWH (ydata-profiling).
 =================================================================
 
 RUN (из project/, изолированное окружение .venv-profiling):
@@ -8,32 +8,32 @@ RUN (из project/, изолированное окружение .venv-profilin
     .venv-profiling/Scripts/python.exe -m data.profile_data --groups batch --batch-num 0
     .venv-profiling/Scripts/python.exe -m data.profile_data --groups marts --sample-rows 100000
 
-ОКРУЖЕНИЕ (Python 3.10–3.13, pandas <3.0 — требования ydata-profiling 4.18.x;
-основной project/.venv — Python 3.14 + pandas >=3.0.6, несовместим, поэтому
+ОКРУЖЕНИЕ (Python 3.10–3.13, pandas <3.0 – требования ydata-profiling 4.18.x;
+основной project/.venv – Python 3.14 + pandas >=3.0.6, несовместим, поэтому
 профилирование живёт в отдельном .venv-profiling):
     py -3.14 -m pip install --user uv
     uv venv --python 3.13 .venv-profiling
     uv pip install --python .venv-profiling/Scripts/python.exe -r data/requirements-profiling.txt
 
-INPUT:  DWH PostgreSQL (raw.* / mart.*) — профилируется фактически загруженный
+INPUT:  DWH PostgreSQL (raw.* / mart.*) – профилируется фактически загруженный
         слой, а не исходные CSV: отчёты воспроизводимы и на Rigel, и на MS-01
         (на MS-01 запускать с --host dwh-postgres --port 5432 внутри сети compose
         либо с хоста через проброшенный порт).
 OUTPUT: docs/data_profiles/*.html + summary.json + README.md (сводка прогонов).
-ENV:    project/.env — INSTACART_DATASOURCE_USERNAME/PASSWORD/DBNAME;
-        INSTACART_DATASOURCE_HOST/PORT (дефолты localhost:5433 — хост-порт
+ENV:    project/.env – INSTACART_DATASOURCE_USERNAME/PASSWORD/DBNAME;
+        INSTACART_DATASOURCE_HOST/PORT (дефолты localhost:5433 – хост-порт
         dwh-postgres из infrastructure/docker-compose-dwh-postgres.yaml).
 
 Группы отчётов:
-  reference — полные профили справочников raw.aisles/departments/products
+  reference – полные профили справочников raw.aisles/departments/products
               (minimal=False: корреляции и диаграммы пропусков включены);
-  batch     — репрезентативный батч (дефолт batch_00): orders целиком,
-              order_products — детерминированный сэмпл (minimal=True);
-  marts     — ключевые витрины mart.fct_orders_enriched / mart.fct_user_segments
+  batch     – репрезентативный батч (дефолт batch_00): orders целиком,
+              order_products – детерминированный сэмпл (minimal=True);
+  marts     – ключевые витрины mart.fct_orders_enriched / mart.fct_user_segments
               (minimal=True, сэмплирование больших таблиц).
 
 Сэмплирование: SELECT setseed(:seed) + ORDER BY random() LIMIT :n в одном
-соединении — воспроизводимо при фиксированном --seed. Технические колонки
+соединении – воспроизводимо при фиксированном --seed. Технические колонки
 lineage (_batch_num, _file_name, _load_dt, src_batch_num) исключаются из
 профилей; _source (prior/train) сохраняется как значимый признак происхождения.
 
@@ -68,13 +68,13 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent       # project/data
 PROJECT_DIR = BASE_DIR.parent                    # project
 
-# project/.env — единственный .env стека (контракт AGENTS.md 3.1).
+# project/.env – единственный .env стека (контракт .env проекта).
 load_dotenv(PROJECT_DIR / '.env')
 
-# Порог предупреждения о размере HTML (git не должен раздуваться; TODO 2.5).
+# Порог предупреждения о размере HTML (git не должен раздуваться).
 MAX_HTML_MB = 5.0
 
-# Технические колонки lineage, исключаемые из профилей (_source — значимый
+# Технические колонки lineage, исключаемые из профилей (_source – значимый
 # признак происхождения prior/train, сохраняется).
 TECHNICAL_COLS = {'_batch_num', '_file_name', '_load_dt', 'src_batch_num'}
 
@@ -86,29 +86,29 @@ class ProfileSpec:
     table: str                  # schema.table в DWH
     report: str                 # имя файла без .html; {batch:02d} подставляется
     title: str                  # заголовок отчёта
-    minimal: bool               # minimal=True — без корреляций/interactions
+    minimal: bool               # minimal=True – без корреляций/interactions
     sample: bool                # сэмплировать ORDER BY random() LIMIT n
     batch_filter: bool = False  # WHERE _batch_num = :batch_num
 
 
 SPECS: list[ProfileSpec] = [
     ProfileSpec('reference', 'raw.aisles', 'aisles',
-                'Справочник полок — raw.aisles', minimal=False, sample=False),
+                'Справочник полок – raw.aisles', minimal=False, sample=False),
     ProfileSpec('reference', 'raw.departments', 'departments',
-                'Справочник департаментов — raw.departments', minimal=False, sample=False),
+                'Справочник департаментов – raw.departments', minimal=False, sample=False),
     ProfileSpec('reference', 'raw.products', 'products',
-                'Справочник товаров — raw.products', minimal=False, sample=False),
+                'Справочник товаров – raw.products', minimal=False, sample=False),
     ProfileSpec('batch', 'raw.orders', 'batch_{batch:02d}_orders',
-                'Заказы батча {batch:02d} — raw.orders', minimal=True, sample=False,
+                'Заказы батча {batch:02d} – raw.orders', minimal=True, sample=False,
                 batch_filter=True),
     ProfileSpec('batch', 'raw.order_products', 'batch_{batch:02d}_order_products',
-                'Позиции корзин батча {batch:02d} — raw.order_products (сэмпл)',
+                'Позиции корзин батча {batch:02d} – raw.order_products (сэмпл)',
                 minimal=True, sample=True, batch_filter=True),
     ProfileSpec('marts', 'mart.fct_orders_enriched', 'mart_fct_orders_enriched',
-                'Витрина заказов — mart.fct_orders_enriched (сэмпл)',
+                'Витрина заказов – mart.fct_orders_enriched (сэмпл)',
                 minimal=True, sample=True),
     ProfileSpec('marts', 'mart.fct_user_segments', 'mart_fct_user_segments',
-                'Сегменты клиентов — mart.fct_user_segments (сэмпл)',
+                'Сегменты клиентов – mart.fct_user_segments (сэмпл)',
                 minimal=True, sample=True),
 ]
 
@@ -136,11 +136,11 @@ def _fmt(n: int) -> str:
 def load_frame(engine, spec: ProfileSpec, args: argparse.Namespace) -> tuple[pd.DataFrame, int]:
     """Читает таблицу (целиком или детерминированным сэмплом) + общее число строк.
 
-    setseed и ORDER BY random() выполняются в ОДНОМ соединении — сэмпл
+    setseed и ORDER BY random() выполняются в ОДНОМ соединении – сэмпл
     воспроизводим при фиксированном seed. random() parallel-unsafe, поэтому
     сэмпл снимается одним процессом без parallel-скана. Объём скана ограничен
     источником: батч-срез raw.order_products идёт по idx_raw_order_products_batch
-    (~1.14M строк батча 0), mart.fct_orders_enriched — ~3.35M строк (~419 MB),
+    (~1.14M строк батча 0), mart.fct_orders_enriched – ~3.35M строк (~419 MB),
     а не все 33.8M позиций; поэтому сэмплирование укладывается в секунды.
     Технические колонки удаляются.
     """
@@ -200,7 +200,7 @@ def render_readme(out_dir: Path, summary: dict) -> None:
     lines = [
         '# Профили данных (ydata-profiling)',
         '',
-        'HTML-отчёты профилирования слоёв DWH — эталонные карточки данных: [../data_cards.md](../data_cards.md).',
+        'HTML-отчёты профилирования слоёв DWH – эталонные карточки данных: [../data_cards.md](../data_cards.md).',
         'Генерируются скриптом `data/profile_data.py` (окружение `.venv-profiling`, Python 3.10–3.13).',
         '',
         'Перегенерация (из `project/`, стек поднят, данные загружены):',
@@ -208,7 +208,7 @@ def render_readme(out_dir: Path, summary: dict) -> None:
         '```bash',
         '.venv-profiling/Scripts/python.exe -m data.profile_data            # все 7 отчётов (Windows/Rigel)',
         '.venv-profiling/Scripts/python.exe -m data.profile_data --groups reference',
-        '.venv-profiling/bin/python -m data.profile_data  # Linux/MS-01 (venv — тем же requirements-profiling.txt)',
+        '.venv-profiling/bin/python -m data.profile_data  # Linux/MS-01 (venv – тем же requirements-profiling.txt)',
         '```',
         '',
         '| Отчёт | Источник | Режим | Всего строк | В профиле | Размер | Сгенерирован (UTC) |',
@@ -283,7 +283,7 @@ def main(argv: list[str] | None = None) -> None:
         title = spec.title.format(batch=args.batch_num)
         df, total_rows = load_frame(engine, spec, args)
         if df.empty:
-            raise SystemExit(f'{spec.table}: 0 строк — загрузите батчи (instacart_batch_load_v2) перед профилированием')
+            raise SystemExit(f'{spec.table}: 0 строк – загрузите батчи (instacart_batch_load_v2) перед профилированием')
 
         sampled = spec.sample and len(df) < total_rows
         description = (
@@ -291,18 +291,25 @@ def main(argv: list[str] | None = None) -> None:
             f'Всего строк: {_fmt(total_rows)}; в профиле: {_fmt(len(df))}'
         )
         if sampled:
-            description += f' — детерминированный сэмпл (setseed={args.seed}, LIMIT {args.sample_rows})'
+            description += f' – детерминированный сэмпл (setseed={args.seed}, LIMIT {args.sample_rows})'
         description += '. Технические колонки lineage исключены.'
 
         logger.info('Генерация профиля %s (%s)...', report_name, 'minimal' if spec.minimal else 'full')
         report = ProfileReport(df, **report_kwargs(replace(spec, report=report_name, title=title), description))
         out_path = out_dir / f'{report_name}.html'
         report.to_file(out_path)
+        # Публичная типографика: единственное длинное тире в отчёте – внутри
+        # неиспользуемого CSS-правила Bootstrap (.blockquote-footer::before);
+        # нормализуем в среднее, чтобы в публичном артефакте не было U+2014.
+        # noinspection PyTypeChecker
+        out_path.write_bytes(
+            out_path.read_bytes().replace(b'content:"\xe2\x80\x94', b'content:"\xe2\x80\x93')
+        )
 
         size = out_path.stat().st_size
         if size > MAX_HTML_MB * 1024 * 1024:
             logger.warning(
-                '%s: %.2f MB > %.1f MB — отчёт раздувает git, пересмотрите настройки профиля',
+                '%s: %.2f MB > %.1f MB – отчёт раздувает git, пересмотрите настройки профиля',
                 out_path.name, size / 1024 / 1024, MAX_HTML_MB,
             )
         summary[report_name] = {

@@ -10,7 +10,7 @@
 -- (все ключи уже внутри): без join fct_order_items × fct_orders × dim_products
 -- до агрегации и без текстовых имён в Sort 33.8M строк (ревью 13.12).
 -- department_id/name: полка принадлежит ровно одному департаменту
--- (инвариант guarded unique-тестом по aisle_id); имена — после агрегации.
+-- (инвариант guarded unique-тестом по aisle_id); имена – после агрегации.
 WITH aisle_agg AS (
     SELECT
         aisle_id,

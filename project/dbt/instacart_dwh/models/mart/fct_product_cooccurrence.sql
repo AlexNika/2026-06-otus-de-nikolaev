@@ -11,7 +11,7 @@
 --   support           = доля корзин с парой (co_occurrence_count / baskets_total);
 --   confidence_a_to_b = доля корзин с A, в которых есть B;
 --   confidence_b_to_a = доля корзин с B, в которых есть A;
---   lift              = support / (support_a * support_b); lift > 1 — товары
+--   lift              = support / (support_a * support_b); lift > 1 – товары
 --                       встречаются вместе чаще, чем при независимости.
 -- baskets_with_product считается как COUNT(*): в fct_order_items уникален
 -- order_product_sk = '<order_id>:<product_id>', т.е. товар встречается
@@ -28,7 +28,7 @@
 -- Запускать при 1-2 потоках dbt. Тег mv_heavy выносит модель из
 -- per-batch прогона marts-DAG (REFRESH только в nightly/full-refresh).
 -- Префильтр редких товаров (< min_support) НЕ даёт квадратичного выигрыша:
--- 45% товаров дают лишь ~1.3% позиций и ~2.5% пар (см. notes.md#N16).
+-- 45% товаров дают лишь ~1.3% позиций и ~2.5% пар.
 WITH baskets AS (
     SELECT COUNT(*) AS baskets_total
     FROM {{ ref('fct_orders') }}

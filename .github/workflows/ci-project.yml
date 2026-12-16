@@ -1,13 +1,15 @@
-# CI проекта Instacart DWH (TODO 5.1/5.2).
-# Триггерится только изменениями project/** — домашние работы hw01..hw08
+# CI проекта Instacart DWH.
+# Триггерится только изменениями project/** – домашние работы hw01..hw08
 # не запускают проверки. Jobs:
-#   python-lint      — ruff: dags, plugins/_shared, data, scripts, bi, unit-тесты;
-#   sql-lint         — sqlfluff (templater dbt): модели + сингулярные тесты,
+#   python-lint      – ruff: dags, plugins/_shared, data, scripts, bi, unit-тесты;
+#   sql-lint         – sqlfluff (templater dbt): модели + сингулярные тесты,
 #                      two-pass (full-refresh- и инкрементальные ветки);
-#   compose-validate — docker compose config всех профилей на тестовом .env;
-#   unit-tests       — pytest: _shared, data/utils + парсинг всех DAG-ов;
-#   dbt-smoke        — интеграционный smoke на services: postgres:16:
-#                      DDL + мини-фикстура + dbt build ×2 + SCD2 (TODO 5.2).
+#   compose-validate – docker compose config всех профилей на тестовом .env;
+#   unit-tests       – pytest: _shared, data/utils + парсинг всех DAG-ов;
+#   dbt-smoke        – интеграционный smoke на services: postgres:16:
+#                      DDL + мини-фикстура + dbt build ×2 + SCD2;
+#   docker-build     – сборка образа airflow-dbt (без push, кэш GHA) +
+#                      проверка dbt/airflow внутри образа.
 name: CI project
 
 on:
@@ -189,3 +191,32 @@ jobs:
         run: echo "127.0.0.1 dwh-postgres" | sudo tee -a /etc/hosts
       - name: Integration smoke (DDL + fixture + dbt build x2 + SCD2)
         run: bash scripts/ci_smoke_dbt.sh
+
+  docker-build:
+    name: Airflow image build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Гарантия воспроизводимости образа airflow-dbt: сборка без push
+    # в реестр, слои кэшируются в GHA cache (при неизменном Dockerfile job
+    # проходит за секунды). load: true загружает образ в docker раннера –
+    # финальный шаг проверяет, что dbt и airflow внутри реально работают.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: project/airflow
+          file: project/airflow/Dockerfile
+          push: false
+          load: true
+          tags: airflow-dbt:ci
+          cache-from: type=gha,scope=airflow-dbt
+          cache-to: type=gha,scope=airflow-dbt,mode=max
+      - name: Verify image (dbt + airflow)
+        # ENTRYPOINT базового образа apache/airflow – «/entrypoint airflow»,
+        # поэтому команды передаются через явный --entrypoint (иначе
+        # «docker run image dbt» превращается в «airflow dbt»).
+        run: |
+          docker run --rm --entrypoint dbt airflow-dbt:ci --version
+          docker run --rm --entrypoint airflow airflow-dbt:ci version
+          docker run --rm --entrypoint python airflow-dbt:ci -c "import airflow.providers.postgres, airflow.providers.amazon, airflow.providers.standard"

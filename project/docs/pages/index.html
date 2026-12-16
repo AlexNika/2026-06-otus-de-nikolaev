@@ -1,0 +1,64 @@
+<!--suppress HtmlUnknownTarget --><!-- цели ссылок появляются в _site при сборке (scripts/ci_docs_site.sh) -->
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Instacart DWH – документация</title>
+<style>
+body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; max-width: 860px;
+       margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #1f2328; }
+h1 { border-bottom: 1px solid #d0d7de; padding-bottom: .4rem; }
+h2 { margin-top: 2rem; }
+ul { padding-left: 1.4rem; }
+li { margin: .3rem 0; }
+a { color: #0969da; text-decoration: none; }
+a:hover { text-decoration: underline; }
+.note { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px;
+        padding: .8rem 1rem; font-size: .92rem; }
+footer { margin-top: 2.5rem; font-size: .85rem; color: #57606a; }
+</style>
+</head>
+<body>
+<h1>Instacart DWH – документация</h1>
+<p>Выпускной проект OTUS Data Engineer: DWH и аналитические витрины для сети
+супермаркетов на данных Instacart Market Basket Analysis (~3.35M заказов,
+~33.8M позиций корзин, 30 батчей, PostgreSQL 16 + dbt + Airflow + MinIO +
+DataLens + Prometheus/Grafana).</p>
+
+<h2>dbt docs</h2>
+<ul>
+  <li><a href="dbt/index.html">Каталог моделей и интерактивный lineage-граф</a>
+      – staging &rarr; dds (SCD2) &rarr; mart, описания колонок и тестов.</li>
+</ul>
+<p class="note">Каталог dbt docs собирается в CI на мини-фикстуре (PostgreSQL 16):
+структура моделей, типы колонок, описания и lineage актуальны. Каталог
+dbt-postgres не содержит row count/размеров, поэтому цифры полных данных
+(33.8M строк) на сайте не публикуются – они приведены в профилях ниже.</p>
+
+<h2>Профили данных (ydata-profiling, полные данные)</h2>
+<ul>
+  <li><a href="data_profiles/aisles.html">Справочник полок (aisles, 134)</a></li>
+  <li><a href="data_profiles/departments.html">Справочник департаментов (departments, 21)</a></li>
+  <li><a href="data_profiles/products.html">Справочник товаров (products, 49&nbsp;688)</a></li>
+  <li><a href="data_profiles/batch_00_orders.html">Заказы батча 0 (orders, 112&nbsp;180)</a></li>
+  <li><a href="data_profiles/batch_00_order_products.html">Позиции корзин батча 0 (order_products, сэмпл 200k из 1&nbsp;140&nbsp;194)</a></li>
+  <li><a href="data_profiles/mart_fct_orders_enriched.html">Витрина fct_orders_enriched (сэмпл 200k)</a></li>
+  <li><a href="data_profiles/mart_fct_user_segments.html">Витрина fct_user_segments (сэмпл 200k)</a></li>
+</ul>
+
+<h2>Контракты и документация</h2>
+<ul>
+  <li><a href="data_cards.html">Карточки данных (Data Cards)</a> – сущности,
+      гранулярность, допустимые диапазоны, пропуски, SLA свежести.</li>
+  <li><a href="https://github.com/AlexNika/2026-06-otus-de-nikolaev/blob/master/project/docs/architecture.md">Архитектура решения</a> (GitHub)</li>
+  <li><a href="https://github.com/AlexNika/2026-06-otus-de-nikolaev/blob/master/project/docs/datalens.md">DataLens: датасеты и дашборды</a> (GitHub)</li>
+  <li><a href="https://github.com/AlexNika/2026-06-otus-de-nikolaev/blob/master/project/docs/ci_cd.md">CI/CD: проверки, Pages, защита веток</a> (GitHub)</li>
+  <li><a href="https://github.com/AlexNika/2026-06-otus-de-nikolaev/blob/master/project/dbt/instacart_dwh/README.md">Описание всех моделей dbt</a> (GitHub)</li>
+</ul>
+
+<footer>Публикуется автоматически из master через GitHub Actions
+(workflow <code>Docs (GitHub Pages)</code>). Репозиторий:
+<a href="https://github.com/AlexNika/2026-06-otus-de-nikolaev">AlexNika/2026-06-otus-de-nikolaev</a>.</footer>
+</body>
+</html>

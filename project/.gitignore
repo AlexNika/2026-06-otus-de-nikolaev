@@ -290,6 +290,7 @@ cython_debug/
 /dbt/.user.yml
 /dbt/instacart_dwh/dbt_packages/
 /dbt/instacart_dwh/target/
+/_site/
 /data/batches/
 /data/raw/*.csv
 /.venv/

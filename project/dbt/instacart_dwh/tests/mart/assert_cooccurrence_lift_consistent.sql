@@ -1,12 +1,12 @@
 {{ config(tags=['mart', 'mv_heavy']) }}
 
--- Корректность метрик Association Rules (TODO 2.3): тождество
+-- Корректность метрик Association Rules: тождество
 --   lift = confidence_a_to_b * confidence_b_to_a / support
 -- (алгебраически равно support / (support_a * support_b) из определения MV).
 -- Диапазоны lift > 0 и support/confidence 0..1 уже проверяются generic-тестами;
 -- этот тест сверяет взаимную согласованность округлённых значений.
 --
--- Допуск — ЗАМКНУТАЯ форма без деления на малый support (ревью 14.12):
+-- Допуск – ЗАМКНУТАЯ форма без деления на малый support (ревью 14.12):
 -- сверяем |lift*s - ca*cb| вместо |lift - ca*cb/s|. Тождество до округления
 -- точное (L_t*s_t = ca_t*cb_t = count^2/(ba*bb)), поэтому при ошибках
 -- округления ε = 5e-7 (support/confidence, 6 знаков) и δ = 5e-5 (lift, 4 знака):
@@ -20,7 +20,7 @@
 -- мультипликативная форма допускает естественно (член ε*L доминирует над
 -- ca*cb = count²/(ba*bb)); битый нулевой support при заметных ca/cb даёт FAIL.
 -- NULL-колонки не проходят молча (явный guard ниже, не только generic not_null).
--- Тег mv_heavy исключает тест из per-batch прогона marts-DAG — как и саму MV
+-- Тег mv_heavy исключает тест из per-batch прогона marts-DAG – как и саму MV
 -- (REFRESH и тесты тяжёлых кросс-батчевых витрин только в full-refresh/nightly).
 select
     product_id_a,
