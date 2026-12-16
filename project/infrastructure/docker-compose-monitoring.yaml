@@ -1,4 +1,4 @@
-# Стек мониторинга (TODO 3.1–3.3): Prometheus + Grafana + экспортеры + Alertmanager.
+# Стек мониторинга: Prometheus + Grafana + экспортеры + Alertmanager.
 # КОНТРАКТ:
 #   * переменные — только из project/.env (подключается через env_file: ../.env
 #     в корневом манифесте infrastructure/docker-compose.yaml);
@@ -24,13 +24,13 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=15d
-      # reload конфига через POST /-/reload (пригодится для правил алертинга TODO 3.3)
+      # reload конфига через POST /-/reload (для обновления правил алертинга)
       - --web.enable-lifecycle
     ports:
       - "${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      # Правила алертинга (TODO 3.3): rule_files=/etc/prometheus/rules/*.yml.
+      # Правила алертинга: rule_files=/etc/prometheus/rules/*.yml.
       - ./monitoring/prometheus/rules:/etc/prometheus/rules:ro
       - prometheus_data:/prometheus
     networks:
@@ -48,7 +48,7 @@ services:
       start_period: 10s
 
   alertmanager:
-    # Маршрутизация алертов Prometheus (TODO 3.3). Receiver по умолчанию — null
+    # Маршрутизация алертов Prometheus. Receiver по умолчанию — null
     # (алерты видны в UI/API без внешней отправки); каналы — правкой alertmanager.yml.
     image: prom/alertmanager:v0.28.1
     container_name: instacart-alertmanager

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Идемпотентное provisioning DataLens поверх витрин mart.* (TODO 4.2/4.3).
+"""Идемпотентное provisioning DataLens поверх витрин mart.*.
 
 Создаёт (или находит существующие) workbook, PostgreSQL-подключение под
 read-only пользователем datalens_ro и 9 однокорневых датасетов — по одному

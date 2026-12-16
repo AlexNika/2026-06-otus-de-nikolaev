@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS control.dbt_runs (
 CREATE INDEX IF NOT EXISTS idx_dbt_runs_dag_run ON control.dbt_runs (dag_id, run_id);
 CREATE INDEX IF NOT EXISTS idx_dbt_runs_batch ON control.dbt_runs (batch_num);
 
--- История результатов DQ-тестов (TODO 2.4): по одному ряду на каждый dbt-тест
+-- История результатов DQ-тестов: по одному ряду на каждый dbt-тест
 -- каждого прогона. Пишется из _shared/dq.py парсингом target/run_results.json
 -- после dbt test (идемпотентно: DELETE по (dag_id, run_id) + INSERT в одной
 -- транзакции — ретрай задачи не плодит дубликаты).
@@ -173,7 +173,7 @@ WHERE d.status IN ('fail', 'warn', 'error');
 -- Detail Data Store schema for dbt dds layer
 CREATE SCHEMA IF NOT EXISTS dds;
 
--- Read-only пользователь для DataLens (TODO 4.2): BI ходит в DWH только под
+-- Read-only пользователь для DataLens: BI ходит в DWH только под
 -- datalens_ro, без прав на запись и без доступа к raw/staging/dds.
 -- Пароль — демо-стендовый (как AUTH_ADMIN_PASSWORD и ключи vendored-compose);
 -- для боевого стенда ротация: ALTER ROLE datalens_ro PASSWORD '...'.

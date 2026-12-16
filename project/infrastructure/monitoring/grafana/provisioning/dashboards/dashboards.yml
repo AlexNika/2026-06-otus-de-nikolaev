@@ -1,4 +1,4 @@
-# Provisioning дашбордов Grafana (TODO 3.2): JSON из monitoring/grafana/dashboards
+# Provisioning дашбордов Grafana: JSON из monitoring/grafana/dashboards
 # (bind-mount в /var/lib/grafana/dashboards) загружаются при старте и обновляются
 # каждые 30 с. allowUiUpdates: правки в UI не перезаписывают файлы (экспорт вручную).
 apiVersion: 1

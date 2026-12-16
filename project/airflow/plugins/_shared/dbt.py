@@ -210,7 +210,7 @@ def run_dbt(
     if completed.stderr:
         logger.info('dbt stderr:\n%s', _tail(completed.stderr))
 
-    # Персистенция DQ (TODO 2.4) — до проверки returncode: провалы тестов
+    # Персистенция DQ — до проверки returncode: провалы тестов
     # (exit 1) обязаны попасть в control.dq_test_results. Best-effort: ошибка
     # персистенции логируется, но не маскирует результат dbt (гейт качества —
     # returncode dbt test, а не запись истории).

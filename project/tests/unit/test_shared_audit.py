@@ -1,4 +1,4 @@
-"""Unit-тесты _shared/audit.py (TODO 5.1)."""
+"""Unit-тесты _shared/audit.py."""
 
 from __future__ import annotations
 

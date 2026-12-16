@@ -1,7 +1,7 @@
-"""Unit-тесты _shared/dq.py (TODO 5.1): парсинг артефактов dbt и персистенция.
+"""Unit-тесты _shared/dq.py: парсинг артефактов dbt и персистенция.
 
 Артефакты run_results.json/manifest.json синтезируются в tmp_path;
-PostgresHook мокируется (реальная запись покрыта smoke-контуром TODO 5.2).
+PostgresHook мокируется (реальная запись покрыта интеграционным smoke-контуром).
 """
 
 from __future__ import annotations

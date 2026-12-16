@@ -1,6 +1,6 @@
-# Правила алертинга Prometheus (TODO 3.3).
+# Правила алертинга Prometheus.
 # Контракт имён метрик — monitoring/README.md (postgres-exporter queries.yaml,
-# statsd-exporter mappings.yml). Три категории из TODO:
+# statsd-exporter mappings.yml). Три категории алертов:
 #   1) падение DAG / загрузки батча (control.dbt_runs / raw.load_log);
 #   2) провал DQ-теста (failures > 0);
 #   3) недоступность dwh-postgres / s3minio / airflow-scheduler.

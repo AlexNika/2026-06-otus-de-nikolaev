@@ -1,4 +1,4 @@
-# Линтеры CI (TODO 5.1): sqlfluff (SQL, templater dbt) + ruff (Python).
+# Линтеры CI: sqlfluff (SQL, templater dbt) + ruff (Python).
 # dbt-templater требует dbt-core/dbt-postgres — версии из requirements-dbt.txt.
 # ruff вынесен в requirements-ruff.txt: job python-lint ставит только его.
 -r requirements-dbt.txt

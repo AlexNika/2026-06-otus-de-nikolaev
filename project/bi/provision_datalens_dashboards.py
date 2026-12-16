@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Идемпотентное provisioning чартов и дашборда DataLens (TODO 4.4).
+"""Идемпотентное provisioning чартов и дашборда DataLens.
 
-Создаёт 21 чарт поверх 9 однокорневых датасетов (provision_datalens.py,
-TODO 4.3) и один многовкладочный дашборд «Instacart DWH — Аналитика»
+Создаёт 21 чарт поверх 9 однокорневых датасетов (provision_datalens.py)
+и один многовкладочный дашборд «Instacart DWH — Аналитика»
 с 4 вкладками по бизнес-сценариям:
 
   1. Executive Overview — KPI-карточки, динамика заказов/корзины,

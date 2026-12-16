@@ -1,4 +1,4 @@
-"""Проверка парсинга DAG-ов Airflow (TODO 5.1).
+"""Проверка парсинга DAG-ов Airflow.
 
 DagBag импортирует все файлы airflow/dags/ тем же механизмом, что и
 scheduler: тест ловит синтаксические ошибки, битые импорты _shared и
@@ -43,7 +43,7 @@ def test_no_import_errors(dagbag):
 
 
 def test_all_v2_dags_present(dagbag):
-    # Строгое равенство (контракт AGENTS.md: активны только *_v2) —
+    # Строгое равенство (контракт проекта: активны только *_v2) —
     # случайно появившийся лишний/архивный DAG тоже должен падать.
     assert set(dagbag.dags) == EXPECTED_DAG_IDS
 

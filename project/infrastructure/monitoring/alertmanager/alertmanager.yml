@@ -1,4 +1,4 @@
-# Alertmanager (TODO 3.3): маршрутизация алертов Prometheus.
+# Alertmanager: маршрутизация алертов Prometheus.
 # Prometheus отправляет сюда алерты (alerting.alertmanagers в prometheus.yml).
 #
 # RECEIVER ПО УМОЛЧАНИЮ — null (без внешней отправки): алерты видны в

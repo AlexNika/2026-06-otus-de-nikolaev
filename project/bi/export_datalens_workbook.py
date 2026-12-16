@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Экспорт workbook DataLens в JSON-артефакт для репозитория (TODO 4.5).
+"""Экспорт workbook DataLens в JSON-артефакт для репозитория.
 
 Использует meta-manager RPC (те же, что UI-диалог «Export workbook»,
 EXPORT_WORKBOOK_ENABLED=true в docker-compose-datalens.yaml):

@@ -1,7 +1,7 @@
-"""Unit-тесты _shared/contract.py (TODO 5.1).
+"""Unit-тесты _shared/contract.py.
 
 Variable.get и PostgresHook мокируются: тестируется логика контракта,
-а не интеграция с Airflow/БД (она покрыта smoke-контуром TODO 5.2).
+а не интеграция с Airflow/БД (она покрыта интеграционным smoke-контуром).
 """
 
 from __future__ import annotations

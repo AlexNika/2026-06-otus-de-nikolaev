@@ -9,7 +9,7 @@ services:
       MINIO_ROOT_USER: ${S3_ROOT_USER:-admin}
       MINIO_ROOT_PASSWORD: ${S3_ROOT_PASSWORD:-password123}
       MINIO_REGION: ${S3_REGION:-ru-moscow-1}
-      # Встроенные Prometheus-метрики без токена (локальный стенд, TODO 3.1):
+      # Встроенные Prometheus-метрики без токена (локальный стенд):
       # /minio/v2/metrics/cluster и /minio/v2/metrics/bucket скрейпит Prometheus.
       MINIO_PROMETHEUS_AUTH_TYPE: public
     ports:

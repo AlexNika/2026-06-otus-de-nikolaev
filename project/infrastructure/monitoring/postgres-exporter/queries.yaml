@@ -1,8 +1,8 @@
-# Custom SQL queries postgres-exporter (TODO 3.1): метрики пайплайна и DQ.
+# Custom SQL queries postgres-exporter: метрики пайплайна и DQ.
 # Контракты источников: scripts/init.sql (raw.load_log, control.dbt_runs,
 # control.dq_test_results + view control.v_dq_summary / v_dq_latest_failures).
 # Префикс имён instacart_*; имена метрик = ключ запроса + имя колонки-значения.
-# ВАЖНО для алертинга (TODO 3.3): запросы с GROUP BY / WHERE по нарушениям
+# ВАЖНО для алертинга: запросы с GROUP BY / WHERE по нарушениям
 # не возвращают строк, когда нарушений нет, — метрика отсутствует (absent()).
 # Объёмы слоёв — оценки n_live_tup / reltuples (без COUNT(*) по 33.8M).
 # Таймзона: raw.load_log.started_at/finished_at — TIMESTAMP naive UTC, поэтому
