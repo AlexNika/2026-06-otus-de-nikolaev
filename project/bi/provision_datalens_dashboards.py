@@ -9,8 +9,9 @@ TODO 4.3) и один многовкладочный дашборд «Instacart 
      тепловая карта «день недели × час» (pivot table с градиентом);
   2. Ассортимент и категории — департаменты, полки, топ-20 товаров,
      scatter «позиция в корзине vs reorder rate», товары первой необходимости;
-  3. Клиенты и удержание — сегменты, профиль сегментов, рост корзины
-     по номеру заказа, когортная матрица retention;
+  3. Клиенты и удержание — сегменты, профиль сегментов, купол корзины
+     по номеру заказа (рост до №30–40, спад у частых покупателей),
+     когортная матрица retention;
   4. Market Basket Analysis — топ пар по частоте и по lift,
      совместные покупки по департаментам.
 
@@ -43,7 +44,7 @@ DataLensClient из provision_datalens.py).
   DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/provision_datalens_dashboards.py
 
 Идемпотентность: чарты/дашборд ищутся по имени в workbook и пропускаются.
---recreate удаляет существующие сущности со именами из спецификации
+--recreate удаляет существующие сущности с именами из спецификации
 (дашборд первым, затем чарты) и создаёт заново — для обновления после
 правки спецификации.
 """
@@ -59,7 +60,10 @@ import urllib.error
 import uuid
 from typing import NoReturn
 
-from provision_datalens import DataLensClient
+try:
+    from provision_datalens import DataLensClient
+except ImportError:  # запуск через python3 -m bi.provision_datalens_dashboards
+    from bi.provision_datalens import DataLensClient
 
 # --- Спецификации полей ------------------------------------------------------
 # D(col) — измерение «как есть» из датасета;
@@ -68,18 +72,23 @@ from provision_datalens import DataLensClient
 
 
 # noinspection PyPep8Naming
-def D(col: str, fmt: str | None = None) -> dict:
-    spec = {"kind": "dim", "col": col}
+def D(col: str, fmt: str | None = None, title: str | None = None) -> dict:
+    spec: dict = {"kind": "dim", "col": col}
     if fmt:
         spec["format"] = fmt
+    if title:
+        spec["title"] = title
     return spec
 
 
 # noinspection PyPep8Naming
-def M(col: str, agg: str = "sum", formatting: dict | None = None) -> dict:
+def M(col: str, agg: str = "sum", formatting: dict | None = None,
+      title: str | None = None) -> dict:
     spec: dict = {"kind": "measure", "col": col, "agg": agg}
     if formatting:
         spec["formatting"] = formatting
+    if title:
+        spec["title"] = title
     return spec
 
 
@@ -213,7 +222,8 @@ VISUALIZATIONS["donut"] = {
 # --- Спецификации чартов -----------------------------------------------------
 # vis — ключ VISUALIZATIONS; ph — placeholder'ы (порядок = порядок в шаблоне
 # заполняется по id); colors/sort/filters — секции верхнего уровня shared;
-# extra — extraSettings; limit в extra ограничивает выборку (топ-N).
+# extra — extraSettings (limit в extra — пагинация таблиц, не Top-N графиков:
+# топ-N для bar/column задаётся фильтрами/рангами, см. §8 docs/datalens.md).
 
 DS_KPI = "1. Заказы — дневные KPI"
 DS_HOURLY = "1. Заказы — почасовые паттерны"
@@ -252,35 +262,49 @@ CHARTS: list[dict] = [
      "desc": "Взвешенная доля повторных покупок: SUM(reordered)/SUM(items) ≈ 0.59."},
     {"name": "1. Динамика заказов и размера корзины", "dataset": DS_KPI,
      "vis": "line",
-     "ph": {"x": [D("order_date")], "y": [M("orders_count")],
+     "ph": {"x": [D("order_date")], "y": [M("orders_count", title="Заказы")],
             "y2": [F(_BASKET_FORMULA, "Средний размер корзины")]},
      "extra": {"legendMode": "show", "limit": 5000},
      "desc": "Заказы по дням (левая ось) и средний размер корзины (правая ось)."},
     {"name": "1. Тепловая карта — заказы по дням недели и часам",
      "dataset": DS_HOURLY, "vis": "pivotTable",
-     "ph": {"rows": [D("dow_name")], "pivot-table-columns": [D("order_hour_of_day")],
-            "measures": [M("orders_count")]},
+     # order_dow первым полем строк + сортировка по нему = хронологический
+     # порядок дней (dow_name сам по себе сортируется по алфавиту)
+     "ph": {"rows": [D("order_dow", title="№ дня"),
+                     D("dow_name", title="День недели")],
+            "pivot-table-columns": [D("order_hour_of_day", title="Час")],
+            "measures": [M("orders_count", title="Заказы")]},
+     "sort": [("rows", 0, "ASC"), ("pivot-table-columns", 0, "ASC")],
      "colors_from": "measures", "gradient": True,
      "extra": {"totals": "off", "pivotFallback": "on"},
-     "desc": "Пики заказов: вс/пн 10:00–16:00 (график синтетических дат)."},
+     "desc": "Пики заказов: вс/пн 10:00–16:00. Ось дней — сырой order_dow "
+             "датасета Instacart (не календарный dow синтетических дат)."},
     # --- Вкладка 2: Ассортимент и категории ---
     {"name": "2. Заказы по департаментам", "dataset": DS_DEPT, "vis": "bar",
-     "ph": {"y": [D("department_name")], "x": [M("times_ordered")]},
+     "ph": {"y": [D("department_name", title="Департамент")],
+            "x": [M("times_ordered", title="Покупки")]},
      "sort": [("x", 0, "DESC")],
      "extra": {"legendMode": "hide", "limit": 100},
      "desc": "Распределение покупок по 21 департаменту."},
     {"name": "2. Reorder Rate по департаментам", "dataset": DS_DEPT, "vis": "bar",
-     "ph": {"y": [D("department_name")], "x": [M("reorder_rate", "max")]},
+     "ph": {"y": [D("department_name", title="Департамент")],
+            "x": [M("reorder_rate", "max", title="Reorder Rate")]},
      "sort": [("x", 0, "DESC")],
      "extra": {"legendMode": "hide", "limit": 100},
      "desc": "Доля повторных покупок по департаментам (max = значение витрины)."},
     {"name": "2. Топ-20 полок по заказам", "dataset": DS_AISLE, "vis": "bar",
-     "ph": {"y": [D("aisle_name")], "x": [M("times_ordered")]},
+     "ph": {"y": [D("aisle_name", title="Полка")],
+            "x": [M("times_ordered", title="Покупки")]},
      "sort": [("x", 0, "DESC")],
+     # extraSettings.limit не обрезает bar-чарты (это пагинация таблиц):
+     # порог = 20-е место times_ordered на полном датасете (ровно 20 строк,
+     # проверено SQL; на обоих стендах данные идентичны)
+     "filters": [{"col": "times_ordered", "op": "GTE", "value": "393793"}],
      "extra": {"legendMode": "hide", "limit": 20},
      "desc": "Топ-20 полок (aisles) по числу покупок."},
     {"name": "2. Топ-20 популярных товаров", "dataset": DS_PROD, "vis": "bar",
-     "ph": {"y": [D("product_name")], "x": [M("times_ordered")]},
+     "ph": {"y": [D("product_name", title="Товар")],
+            "x": [M("times_ordered", title="Покупки")]},
      "sort": [("x", 0, "DESC")],
      # rank-фильтр пушится в SQL: charts-engine не успевает обработать
      # 50k строк графика за 9.5 с (workerpool timeout) — отбираем топ-20 в БД
@@ -288,16 +312,21 @@ CHARTS: list[dict] = [
      "extra": {"legendMode": "hide", "limit": 20},
      "desc": "Топ-20 товаров по числу покупок (лидер — бананы)."},
     {"name": "2. Топ-20 товаров по Reorder Rate", "dataset": DS_PROD, "vis": "bar",
-     "ph": {"y": [D("product_name")], "x": [M("reorder_rate", "max")]},
+     "ph": {"y": [D("product_name", title="Товар")],
+            "x": [M("reorder_rate", "max", title="Reorder Rate")]},
      "sort": [("x", 0, "DESC")],
+     # порог = 20-й reorder_rate среди товаров с >=1000 заказов (ровно 20
+     # строк, проверено SQL); rank_by_reorder_rate не учитывает порог заказов
      "filters": [{"col": "total_orders_with_product", "op": "GTE",
-                  "value": "1000"}],
+                  "value": "1000"},
+                 {"col": "reorder_rate", "op": "GTE", "value": "0.8281"}],
      "extra": {"legendMode": "hide", "limit": 20},
      "desc": "Топ-20 по доле повторных покупок среди товаров с ≥1000 заказов."},
     {"name": "2. Позиция в корзине vs Reorder Rate", "dataset": DS_PROD,
      "vis": "scatter",
-     "ph": {"x": [D("avg_cart_position")], "y": [D("reorder_rate")],
-            "points": [D("product_name")]},
+     "ph": {"x": [D("avg_cart_position", title="Средняя позиция")],
+            "y": [D("reorder_rate", title="Reorder Rate")],
+            "points": [D("product_name", title="Товар")]},
      # топ-1000 по популярности: 50k точек не укладываются в лимит
      # charts-engine (9.5 с), а товары первой необходимости — популярные
      "filters": [{"col": "popularity_rank", "op": "LTE", "value": "1000"}],
@@ -305,10 +334,14 @@ CHARTS: list[dict] = [
      "desc": "Топ-1000 популярных товаров: низкая позиция + высокий reorder."},
     {"name": "2. Топ-20 товаров первой необходимости", "dataset": DS_PROD,
      "vis": "flatTable",
-     "ph": {"flat-table-columns": [D("product_name"),
-                                   M("first_position_rate", "max"),
-                                   M("first_position_count"),
-                                   M("times_ordered")]},
+     "ph": {"flat-table-columns": [D("product_name", title="Товар"),
+                                   M("first_position_rate", "max",
+                                     title="Доля первых позиций"),
+                                   M("first_position_count",
+                                     title="Первых позиций"),
+                                   M("times_ordered",
+                                     formatting={"precision": 0},
+                                     title="Покупки")]},
      "sort": [("flat-table-columns", 1, "DESC")],
      # без порога покупок топ возглавляют товары с 1 заказом и rate=1.0
      "filters": [{"col": "times_ordered", "op": "GTE", "value": "1000"}],
@@ -319,50 +352,71 @@ CHARTS: list[dict] = [
     {"name": "3. Клиенты по сегментам", "dataset": DS_PROFILE, "vis": "donut",
      # измерение — в placeholder 'colors' (top-level colors пустой, как в UI);
      # иначе срез не получает цвета палитры по значениям
-     "ph": {"dimensions": [], "colors": [D("user_segment")],
-            "measures": [M("user_id", "count")]},
+     "ph": {"dimensions": [], "colors": [D("user_segment", title="Сегмент")],
+            "measures": [M("user_id", "count", title="Клиенты")]},
      "extra": {"legendMode": "show", "limit": 100},
      "desc": "Распределение 206 209 клиентов по 4 поведенческим сегментам."},
     {"name": "3. Профиль сегментов", "dataset": DS_PROFILE, "vis": "flatTable",
-     "ph": {"flat-table-columns": [D("user_segment"), M("user_id", "count"),
-                                   M("total_orders"), M("total_order_items"),
-                                   M("avg_basket_size", "avg")]},
+     "ph": {"flat-table-columns": [D("user_segment", title="Сегмент"),
+                                   M("user_id", "count", title="Клиенты"),
+                                   M("total_orders", title="Заказы"),
+                                   M("total_order_items", title="Позиции"),
+                                   # взвешенно SUM/SUM, а не AVG(avg_basket_size)
+                                   # (среднее средних по клиентам завышает на ~0.25)
+                                   F("SUM([total_order_items]) / SUM([total_orders])",
+                                     "Средняя корзина")]},
      "sort": [("flat-table-columns", 1, "DESC")],
      "extra": {"pagination": "on", "limit": 100, "totals": "off"},
-     "desc": "Сегменты: клиенты, заказы, позиции, средняя корзина клиента."},
+     "desc": "Сегменты: клиенты, заказы, позиции, взвешенная средняя корзина."},
     {"name": "3. Размер корзины по номеру заказа", "dataset": DS_HISTORY,
      "vis": "line",
-     "ph": {"x": [D("order_number")], "y": [M("items_count", "avg")]},
+     "ph": {"x": [D("order_number", title="Номер заказа")],
+            "y": [M("items_count", "avg", title="Средняя корзина")]},
      "extra": {"legendMode": "hide", "limit": 500},
-     "desc": "Средний размер корзины растёт с порядковым номером заказа."},
+     "desc": "Купол: рост с ~10.1 (заказ №1) до пика ~10.4 (№30–40), затем "
+             "спад до ~8.9 (№100) — частые покупатели ходят чаще, но с меньшей "
+             "корзиной."},
     {"name": "3. Когортное удержание", "dataset": DS_RETENTION, "vis": "pivotTable",
-     "ph": {"rows": [D("cohort_month", fmt="DD.MM.YYYY")],
-            "pivot-table-columns": [D("months_since_first")],
-            "measures": [M("retention_rate", "max")]},
+     "ph": {"rows": [D("cohort_month", fmt="DD.MM.YYYY", title="Когорта")],
+            "pivot-table-columns": [D("months_since_first", title="Месяц")],
+            "measures": [M("retention_rate", "max",
+                           formatting={"precision": 3}, title="Retention")]},
+     "sort": [("rows", 0, "ASC"), ("pivot-table-columns", 0, "ASC")],
      "colors_from": "measures", "gradient": True,
      "extra": {"totals": "off", "pivotFallback": "on"},
      "desc": "Retention близок к 1.0 — артефакт синтетических дат (см. сноску)."},
     # --- Вкладка 4: Market Basket Analysis ---
     {"name": "4. Топ-100 пар по частоте", "dataset": DS_MBA, "vis": "flatTable",
-     "ph": {"flat-table-columns": [D("product_name_a"), D("product_name_b"),
-                                   M("co_occurrence_count"), M("support", "max"),
-                                   M("confidence_a_to_b", "max"), M("lift", "max")]},
+     "ph": {"flat-table-columns": [D("product_name_a", title="Товар A"),
+                                   D("product_name_b", title="Товар B"),
+                                   M("co_occurrence_count", title="Совместные покупки"),
+                                   M("support", "max",
+                                     formatting={"precision": 4}, title="Support"),
+                                   M("confidence_a_to_b", "max",
+                                     title="Confidence A→B"),
+                                   M("lift", "max", title="Lift")]},
      "sort": [("flat-table-columns", 2, "DESC")],
-     # rank-фильтр в БД вместо передачи 600k строк пар в charts-engine
-     "filters": [{"col": "rank_by_cooccurrence", "op": "LTE", "value": "100"}],
+     # без rank-фильтра: честный топ-100 внутри выбранного департамента
+     # (flatTable с пагинацией обрабатывает 600k строк штатно, проверено)
      "extra": {"pagination": "on", "limit": 100, "totals": "off"},
      "desc": "Топ-100 пар товаров, покупаемых вместе (по co_occurrence_count)."},
     {"name": "4. Топ-50 пар по lift", "dataset": DS_MBA, "vis": "flatTable",
-     "ph": {"flat-table-columns": [D("product_name_a"), D("product_name_b"),
-                                   M("co_occurrence_count"), M("support", "max"),
-                                   M("confidence_a_to_b", "max"), M("lift", "max")]},
+     "ph": {"flat-table-columns": [D("product_name_a", title="Товар A"),
+                                   D("product_name_b", title="Товар B"),
+                                   M("co_occurrence_count", title="Совместные покупки"),
+                                   M("support", "max",
+                                     formatting={"precision": 4}, title="Support"),
+                                   M("confidence_a_to_b", "max",
+                                     title="Confidence A→B"),
+                                   M("lift", "max", title="Lift")]},
      "sort": [("flat-table-columns", 5, "DESC")],
      "filters": [{"col": "support", "op": "GTE", "value": "0.001"}],
      "extra": {"pagination": "on", "limit": 50, "totals": "off"},
      "desc": "Топ-50 связок по lift (support ≥ 0.001 — отсечение редких пар)."},
     {"name": "4. Совместные покупки по департаментам", "dataset": DS_MBA,
      "vis": "column",
-     "ph": {"x": [D("department_name_a")], "y": [M("co_occurrence_count")]},
+     "ph": {"x": [D("department_name_a", title="Департамент A")],
+            "y": [M("co_occurrence_count", title="Совместные покупки")]},
      "sort": [("y", 0, "DESC")],
      "extra": {"legendMode": "hide", "limit": 100},
      "desc": "Объём совместных покупок по департаменту первого товара."},
@@ -391,7 +445,19 @@ TABS: list[dict] = [
             ("1. Динамика заказов и размера корзины", 0, 8, 36, 18),
             ("1. Тепловая карта — заказы по дням недели и часам", 0, 26, 36, 20),
         ],
-        "texts": [],
+        # heatmap строится по сырому order_dow датасета (другая ось дней,
+        # чем календарный is_weekend/order_date синтетических дат) — селекторы
+        # вкладки к нему не применяются (connections kind=ignore)
+        "ignores": ["1. Тепловая карта — заказы по дням недели и часам"],
+        "texts": [
+            (0, 46, 36, 4,
+             "Селекторы «Период» и «Тип дня» применяются к чартам на синтетической "
+             "оси order_date (KPI и линия динамики). Тепловая карта построена по "
+             "сырому order_dow датасета Instacart (другая ось дней недели) и на "
+             "селекторы не реагирует; «Активные клиенты» считается по всей истории "
+             "(в датасете профиля нет дат). Поэтому суммы KPI и ячеек heatmap при "
+             "фильтрах не обязаны совпадать."),
+        ],
     },
     {
         "title": "2. Ассортимент и категории",
@@ -408,7 +474,7 @@ TABS: list[dict] = [
             ("2. Топ-20 товаров первой необходимости", 0, 56, 36, 18),
         ],
         "texts": [
-            (0, 74, 36, 3,
+            (0, 74, 36, 4,
              "Топы по Reorder Rate и «первой необходимости» ограничены товарами "
              "с ≥1000 заказов (защита от товаров с 1 покупкой и rate=1.0). "
              "Топы товаров и scatter отбираются по глобальному popularity_rank "
@@ -446,10 +512,12 @@ TABS: list[dict] = [
             ("4. Совместные покупки по департаментам", 0, 46, 36, 18),
         ],
         "texts": [
-            (0, 64, 36, 3,
+            (0, 64, 36, 4,
              "Пары отобраны с co_occurrence_count ≥ 50 (var cooccurrence_min_support). "
              "Топ по lift дополнительно ограничен support ≥ 0.001 "
-             "(≈3.3 тыс. корзин) — отсечение статистически редких связок."),
+             "(≈3.3 тыс. корзин) — отсечение статистически редких связок. "
+             "Пары упорядочены (product_id_a < product_id_b): селектор фильтрует "
+             "по департаменту товара A, междепартаментные пары видны только со стороны A."),
         ],
     },
 ]
@@ -493,7 +561,8 @@ class ChartBuilder:
             self._fail(f"колонка {col} не найдена среди видимых полей")
         return {**field}
 
-    def dim(self, col: str, fmt: str | None = None) -> dict:
+    def dim(self, col: str, fmt: str | None = None,
+            title: str | None = None) -> dict:
         item = self._base(col)
         self._n += 1
         item.update({"datasetId": self.dataset_id,
@@ -501,10 +570,15 @@ class ChartBuilder:
                      "id": f"dimension-{self._n}"})
         if fmt:
             item["format"] = fmt
+        if title:
+            item["title"] = title
+            # заголовки таблиц/осей берут fakeTitle (как у мер)
+            item["fakeTitle"] = title
         return item
 
     def measure(self, col: str, agg: str,
-                formatting: dict | None = None) -> dict:
+                formatting: dict | None = None,
+                title: str | None = None) -> dict:
         item = self._base(col)
         guid = str(uuid.uuid4())
         auto = agg != "sum"
@@ -515,7 +589,7 @@ class ChartBuilder:
             "initial_data_type": dtype if auto else item["initial_data_type"],
             "autoaggregated": auto, "has_auto_aggregation": auto,
             "local": True, "quickFormula": True, "transformed": True,
-            "originalTitle": col, "fakeTitle": col,
+            "originalTitle": col, "fakeTitle": title or col,
             "datasetId": self.dataset_id,
             "id": f"inserted-{int(time.time() * 1000)}-{self._n}",
         })
@@ -556,9 +630,10 @@ class ChartBuilder:
 
     def build_field(self, spec: dict) -> dict:
         if spec["kind"] == "dim":
-            return self.dim(spec["col"], spec.get("format"))
+            return self.dim(spec["col"], spec.get("format"), spec.get("title"))
         if spec["kind"] == "measure":
-            return self.measure(spec["col"], spec["agg"], spec.get("formatting"))
+            return self.measure(spec["col"], spec["agg"], spec.get("formatting"),
+                                spec.get("title"))
         return self.formula(spec["formula"], spec["title"])
 
 
@@ -650,6 +725,15 @@ def _short_id(prefix: str, n: int) -> str:
     return f"{prefix}{n}"
 
 
+def _visible_field(ds: dict, source: str) -> dict:
+    """Видимое поле датасета по имени колонки; fail-fast вместо StopIteration."""
+    for f in ds["result_schema"]:
+        if f["source"] == source and not f.get("hidden"):
+            return f
+    raise RuntimeError(
+        f"датасет {ds['id']}: поле {source} не найдено среди видимых полей")
+
+
 def build_dash_data(chart_ids: dict[str, str], datasets: dict[str, dict]) -> dict:
     """Собирает data дашборда (schemeVersion добавляет createDashboardV1)."""
     vis_by_name = {c["name"]: c["vis"] for c in CHARTS}
@@ -661,10 +745,10 @@ def build_dash_data(chart_ids: dict[str, str], datasets: dict[str, dict]) -> dic
 
         # группа селекторов (group_control, как в UI)
         group = []
+        selector_ids: list[str] = []
         for s_idx, (title, ds_name, field, elem, multi) in enumerate(tab["selectors"]):
             ds = datasets[ds_name]
-            fld = next(f for f in ds["result_schema"]
-                       if f["source"] == field and not f.get("hidden"))
+            fld = _visible_field(ds, field)
             source: dict = {
                 "required": False, "showHint": False, "showTitle": True,
                 "datasetId": ds["id"], "datasetFieldId": fld["guid"],
@@ -686,6 +770,7 @@ def build_dash_data(chart_ids: dict[str, str], datasets: dict[str, dict]) -> dic
                 "impactType": "currentTab", "impactTabsIds": [tab_id],
                 "placementMode": "auto",
             })
+            selector_ids.append(_short_id(f"sel{t_idx + 1}_", s_idx + 1))
         sel_id = _short_id("grp", t_idx + 1)
         items.append({
             "id": sel_id, "type": "group_control", "namespace": "default",
@@ -696,15 +781,18 @@ def build_dash_data(chart_ids: dict[str, str], datasets: dict[str, dict]) -> dic
         layout.append({"i": sel_id, "x": 0, "y": 0, "w": 36, "h": 2})
 
         # виджеты-чарты
+        widget_tab_ids: dict[str, str] = {}
         for w_idx, (chart_name, x, y, w, h) in enumerate(tab["widgets"]):
             wid = _short_id(f"w{t_idx + 1}_", w_idx + 1)
+            wtab = _short_id(f"wt{t_idx + 1}_", w_idx + 1)
+            widget_tab_ids[chart_name] = wtab
             items.append({
                 "id": wid, "type": "widget", "namespace": "default",
                 "data": {
                     # у KPI-карточек заголовок виджета дублирует титул меры
                     "hideTitle": vis_by_name[chart_name] == "metric",
                     "tabs": [{
-                        "id": _short_id(f"wt{t_idx + 1}_", w_idx + 1),
+                        "id": wtab,
                         "title": chart_name, "chartId": chart_ids[chart_name],
                         "isDefault": True, "params": {}, "autoHeight": False,
                         "description": "", "hint": "", "enableHint": False,
@@ -722,8 +810,19 @@ def build_dash_data(chart_ids: dict[str, str], datasets: dict[str, dict]) -> dic
                           "data": {"text": text}})
             layout.append({"i": tid, "x": x, "y": y, "w": w, "h": h})
 
+        # ignore-связи: виджет не реагирует на селекторы вкладки.
+        # Серверная валидация (sdk/dash.ts) и dashkit (getMapItemsIgnores)
+        # требуют id ТАБА виджета и id ВНУТРЕННЕГО селектора группы
+        # (from = widget tab, to = group inner control, kind = ignore)
+        connections = [
+            {"from": widget_tab_ids[name], "to": sel, "kind": "ignore"}
+            for name in tab.get("ignores", [])
+            for sel in selector_ids
+        ]
+
         tabs.append({"id": tab_id, "title": tab["title"], "items": items,
-                     "layout": layout, "connections": [], "aliases": {}})
+                     "layout": layout, "connections": connections,
+                     "aliases": {}})
 
     return {
         "salt": str(random.random()),
@@ -766,7 +865,9 @@ def provision(client: DataLensClient, args: argparse.Namespace) -> int:
         ds = client.get_dataset(ds_id, workbook_id)
         ds["id"] = ds_id
         datasets[name] = ds
-    missing = [n for n in {c["dataset"] for c in CHARTS} if n not in datasets]
+    missing = [n for n in ({c["dataset"] for c in CHARTS}
+                           | {s[1] for t in TABS for s in t["selectors"]})
+               if n not in datasets]
     if missing:
         print(f"[error] датасеты не найдены: {missing} — "
               "сначала выполните bi/provision_datalens.py", file=sys.stderr)

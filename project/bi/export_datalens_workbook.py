@@ -18,8 +18,10 @@ getWorkbookExportResult. Результат data.export сохраняется �
   DATALENS_BASE_URL=http://192.168.10.109:8088 python3 bi/export_datalens_workbook.py \
       --output bi/exports/instacart-dwh-workbook.json
 
-Перед коммитом проверяется отсутствие секретов: экспорт не должен содержать
-пароль подключения (backend маскирует его); при обнаружении — fail-fast.
+Перед сохранением проверяется отсутствие секретов: структурно — пароль
+connection в экспорте обязан быть замаскирован backend'ом ("******"),
+плюс подстрочный поиск известных паролей из env (длиной ≥6 символов,
+чтобы короткий дефолт не давал ложных срабатываний в текстах).
 """
 
 from __future__ import annotations
@@ -31,7 +33,10 @@ import sys
 import time
 import urllib.error
 
-from provision_datalens import DataLensClient
+try:
+    from provision_datalens import DataLensClient
+except ImportError:  # запуск через python3 -m bi.export_datalens_workbook
+    from bi.provision_datalens import DataLensClient
 
 
 def export_workbook(client: DataLensClient, workbook_id: str,
@@ -85,12 +90,30 @@ def main() -> int:
             return 1
         export = export_workbook(client, workbook_id)
 
-        # fail-fast на секретах: пароль подключения не должен попасть в git
+        # Структурная проверка: backend обязан замаскировать пароль подключения.
+        # Формат экспорта: entries = {scope: {entryId: {scope: body}}}
+        entries = export.get("entries") or {}
+        conns = [w.get("connection") or {}
+                 for w in (entries.get("connection") or {}).values()]
+        if not conns:
+            print("[error] в экспорте нет connection — нечего проверять",
+                  file=sys.stderr)
+            return 1
+        for body in conns:
+            pwd = body.get("password")
+            if pwd != "******":
+                print(f"[error] пароль подключения не замаскирован: {pwd!r}",
+                      file=sys.stderr)
+                return 1
+
+        # Дополнительно: подстрочный поиск известных секретов (длинные —
+        # короткие дефолты вроде 'admin' дают ложные срабатывания в текстах)
         raw = json.dumps(export, ensure_ascii=False)
-        for secret in (args.admin_password,
-                       os.environ.get("INSTACART_DATALENS_RO_PASSWORD")
-                       or "datalens_ro_secret"):
-            if secret and secret in raw:
+        secrets = [os.environ.get("INSTACART_DATALENS_RO_PASSWORD")
+                   or "datalens_ro_secret",
+                   os.environ.get("INSTACART_DATASOURCE_PASSWORD") or ""]
+        for secret in secrets:
+            if len(secret) >= 6 and secret in raw:
                 print("[error] экспорт содержит секрет — не сохраняем",
                       file=sys.stderr)
                 return 1
