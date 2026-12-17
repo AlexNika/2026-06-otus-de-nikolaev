@@ -61,8 +61,8 @@ jobs:
       INSTACART_DATASOURCE_USERNAME: instacart
       INSTACART_DATASOURCE_PASSWORD: instacart
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
           cache: pip
@@ -80,7 +80,7 @@ jobs:
       - name: Upload Pages artifact
         # На PR артефакт загружается НАМЕРЕННО: превью сайта для ревью
         # (скачивается из run, retention 1 день); деплой при этом не выполняется.
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: project/_site
 
@@ -102,4 +102,4 @@ jobs:
     steps:
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
